@@ -1,0 +1,55 @@
+"""考核服务层单元测试：任务生成、测温判定、汇总、双轨比对。"""
+from datetime import datetime
+from decimal import Decimal
+
+import pytest
+
+from app.core.calculator import judge_qualified, in_business_hours
+from app.core.rules import PointType, Season
+from app.services.assessment import _season_for_month, record_reading, summarize_assessment
+
+
+def test_season_mapping():
+    assert _season_for_month("2026-04") == "cooling"
+    assert _season_for_month("2026-10") == "cooling"
+    assert _season_for_month("2026-11") == "heating"
+    assert _season_for_month("2027-03") == "heating"
+
+
+def test_business_hours_and_judgement():
+    # 供热季 8:00-21:30，18-22℃
+    assert in_business_hours(datetime(2026, 11, 5, 10, 0).time(), Season.HEATING)
+    assert not in_business_hours(datetime(2026, 11, 5, 23, 0).time(), Season.HEATING)
+    assert judge_qualified(PointType.SPATIAL, Season.HEATING, datetime(2026, 11, 5, 10, 0).time(), Decimal("20"))
+    assert not judge_qualified(PointType.SPATIAL, Season.HEATING, datetime(2026, 11, 5, 10, 0).time(), Decimal("23"))
+    assert judge_qualified(PointType.WATER, Season.HEATING, datetime(2026, 11, 5, 10, 0).time(), compliance="符合")
+    assert not judge_qualified(PointType.WATER, Season.HEATING, datetime(2026, 11, 5, 10, 0).time(), compliance="异常")
+
+
+def test_record_and_summarize(test_db, seeded_points):
+    task = __import__("app.services.assessment", fromlist=["create_month_task"]).create_month_task(
+        test_db, "2026-11", ["2026-11-05", "2026-11-15", "2026-11-25"]
+    )
+    from app.models import AssessmentItem
+
+    assert test_db.query(AssessmentItem).filter_by(assess_id=task.id).count() == 48
+
+    for seq, day in enumerate([5, 15, 25], start=1):
+        for i in range(1, 17):
+            is_water = i > 14
+            payload = dict(
+                point_no=f"T{i:02d}",
+                measure_time=datetime(2026, 11, day, 10, 0),
+                measure_seq=seq,
+                season="heating",
+                assess_id=task.id,
+            )
+            if is_water:
+                payload["compliance"] = "符合"
+            else:
+                payload["temp_value"] = Decimal("15") if (seq == 1 and i <= 3) else Decimal("19")
+            record_reading(test_db, **payload)
+
+    result = summarize_assessment(test_db, task.id)
+    assert result.qualified_count == 45
+    assert result.pass_rate == Decimal("0.937500")

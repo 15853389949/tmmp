@@ -1,0 +1,185 @@
+"""核心业务实体 ORM 模型。
+
+对应开发文档第四章（三）核心表结构。数据全部来自人工录入/导入，无自动采集表。
+"""
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+
+from sqlalchemy import Boolean, CHAR, Date, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .base import Base, CommonMixin
+
+
+class Point(Base, CommonMixin):
+    """测点台账（BR-01/BR-02：统一编号 T01-T16）。"""
+    __tablename__ = "biz_point"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    point_no: Mapped[str] = mapped_column(String(16), unique=True, index=True, comment="统一编号T01-T16")
+    floor: Mapped[str] = mapped_column(String(8), comment="楼层 B1/1F-6F")
+    location: Mapped[str] = mapped_column(String(200), comment="具体位置")
+    point_type: Mapped[str] = mapped_column(String(16), comment="spatial/water")
+    device_no: Mapped[str | None] = mapped_column(String(64), nullable=True, comment="传感器设备编号")
+    map_mark: Mapped[str | None] = mapped_column(String(32), nullable=True, comment="平面图标注号")
+    status: Mapped[int] = mapped_column(Integer, default=1, comment="1启用 2停用")
+
+    versions: Mapped[list["PointVersion"]] = relationship(back_populates="point")
+
+
+class PointVersion(Base, CommonMixin):
+    """测点版本：新增/移位/撤销留痕。"""
+    __tablename__ = "biz_point_version"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    point_id: Mapped[int] = mapped_column(ForeignKey("biz_point.id"), index=True)
+    version_no: Mapped[int] = mapped_column(Integer)
+    effective_date: Mapped[date] = mapped_column(Date)
+    change_type: Mapped[str] = mapped_column(String(16), comment="新增/移位/撤销")
+    change_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    sign_file_id: Mapped[int | None] = mapped_column(Integer, nullable=True, comment="签字件附件ID")
+    review_quarter: Mapped[str | None] = mapped_column(String(8), nullable=True, comment="季度复核标识")
+
+    point: Mapped[Point] = relationship(back_populates="versions")
+
+
+class Reading(Base, CommonMixin):
+    """测温记录（全部人工录入/导入，BR-06）。"""
+    __tablename__ = "biz_reading"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    point_id: Mapped[int] = mapped_column(ForeignKey("biz_point.id"), index=True)
+    assess_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    measure_time: Mapped[datetime] = mapped_column(DateTime, index=True)
+    measure_seq: Mapped[int | None] = mapped_column(Integer, nullable=True, comment="第1-3次")
+    temp_value: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    compliance: Mapped[str | None] = mapped_column(String(8), nullable=True, comment="符合/异常")
+    is_qualified: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    in_business_hour: Mapped[bool] = mapped_column(Boolean, default=True, comment="营业时段内")
+    season: Mapped[str] = mapped_column(String(16), comment="heating/cooling")
+    sign_file_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    extra: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class Assessment(Base, CommonMixin):
+    """月度考核任务（BR-08：总次数固定48）。"""
+    __tablename__ = "biz_assessment"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    month: Mapped[str] = mapped_column(CHAR(7), unique=True, index=True, comment="YYYY-MM")
+    season: Mapped[str] = mapped_column(String(16))
+    measure_dates: Mapped[dict] = mapped_column(JSON, comment="3次测温日期")
+    qualified_count: Mapped[int] = mapped_column(Integer, default=0)
+    total_count: Mapped[int] = mapped_column(Integer, default=48)
+    pass_rate: Mapped[Decimal] = mapped_column(Numeric(8, 6), default=0)
+    status: Mapped[str] = mapped_column(String(16), default="进行中", comment="进行中/待签字/已锁定")
+    sign_file_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class AssessmentItem(Base, CommonMixin):
+    """考核明细：48条/任务。"""
+    __tablename__ = "biz_assessment_item"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    assess_id: Mapped[int] = mapped_column(ForeignKey("biz_assessment.id"), index=True)
+    point_id: Mapped[int] = mapped_column(ForeignKey("biz_point.id"), index=True)
+    measure_seq: Mapped[int] = mapped_column(Integer, comment="1-3")
+    manual_reading_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_qualified: Mapped[bool] = mapped_column(Boolean)
+    judge_basis: Mapped[str] = mapped_column(String(16), comment="温度/符合性")
+
+
+class ServiceSettlement(Base, CommonMixin):
+    """服务费结算（BR-09/BR-12/BR-13）。"""
+    __tablename__ = "biz_service_settlement"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    month: Mapped[str] = mapped_column(CHAR(7), unique=True, index=True)
+    assess_id: Mapped[int] = mapped_column(ForeignKey("biz_assessment.id"))
+    pass_rate: Mapped[Decimal] = mapped_column(Numeric(8, 6))
+    deduct_rate: Mapped[Decimal] = mapped_column(Numeric(5, 4))
+    base_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    deduct_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    other_deduct_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=0)
+    other_deduct_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    payable_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    invoice_file_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sign_file_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="待确认")
+
+
+class PowerSettlement(Base, CommonMixin):
+    """转供电费结算（BR-15~BR-18）。"""
+    __tablename__ = "biz_power_settlement"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    month: Mapped[str] = mapped_column(CHAR(7), unique=True, index=True)
+    party_a_price: Mapped[Decimal] = mapped_column(Numeric(10, 4))
+    bill_no: Mapped[str] = mapped_column(String(64))
+    bill_file_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    loss_rate: Mapped[Decimal] = mapped_column(Numeric(5, 4), default=Decimal("0.06"))
+    start_reading: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    end_reading: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    multiplier: Mapped[Decimal] = mapped_column(Numeric(8, 4))
+    power_usage: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    party_b_price: Mapped[Decimal] = mapped_column(Numeric(10, 6))
+    payable_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    sign_file_id: Mapped[int | None] = mapped_column(Integer, nullable=True, comment="线下签字扫描件附件ID")
+    status: Mapped[str] = mapped_column(String(16), default="待确认")
+
+
+class SysConfig(Base, CommonMixin):
+    """配置参数：带版本与生效日期（防跨期重算）。"""
+    __tablename__ = "sys_config"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    config_key: Mapped[str] = mapped_column(String(64), index=True)
+    config_value: Mapped[str] = mapped_column(String(256))
+    version_no: Mapped[int] = mapped_column(Integer)
+    effective_date: Mapped[date] = mapped_column(Date)
+    remark: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
+
+class AuditLog(Base):
+    """审计日志：只追加不删除。"""
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    operator: Mapped[str] = mapped_column(String(64), index=True)
+    operate_time: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, index=True)
+    object_type: Mapped[str] = mapped_column(String(32), index=True)
+    object_id: Mapped[int] = mapped_column(Integer)
+    action: Mapped[str] = mapped_column(String(32))
+    detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class Attachment(Base, CommonMixin):
+    """附件：签字件/发票/账单，记录哈希防替换。
+
+    本地运行：object_key 为相对 storage 根目录的路径。
+    """
+    __tablename__ = "attachment"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    biz_type: Mapped[str] = mapped_column(String(32), index=True)
+    biz_id: Mapped[int] = mapped_column(Integer, index=True)
+    file_name: Mapped[str] = mapped_column(String(200))
+    object_key: Mapped[str] = mapped_column(String(300))
+    file_hash: Mapped[str] = mapped_column(String(64))
+    upload_by: Mapped[str] = mapped_column(String(64))
+
+
+class User(Base, CommonMixin):
+    """本地账号：管理员/甲方/乙方，仅本地运行使用。"""
+    __tablename__ = "sys_user"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(200))
+    real_name: Mapped[str] = mapped_column(String(64))
+    role: Mapped[str] = mapped_column(String(16), index=True, comment="admin/party_a/party_b")
+    status: Mapped[int] = mapped_column(Integer, default=1, comment="1启用 2停用")
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

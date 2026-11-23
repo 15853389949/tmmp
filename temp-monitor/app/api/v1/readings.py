@@ -1,0 +1,167 @@
+"""测温录入 API（本地运行，数据全部来自人工录入/导入）。
+
+- 单条录入：Web 后台逐点录入；
+- 批量录入：一次提交多次测温；
+- 统一导入：Excel(.xlsx) / CSV 二选一，自动识别表头；
+- 模板下载：提供标准 Excel 模板供甲方填写。
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.deps import CurrentUser, require_admin, require_any_member
+from app.database import get_db
+from app.models import Assessment, Point, Reading
+from app.schemas import BatchReadingIn, ReadingIn, ReadingOut
+from app.services.assessment import record_reading
+from app.services.importer import coerce_time, parse_rows
+
+router = APIRouter()
+
+
+def _season_of(db: Session, assess_id: int | None, measure_time: datetime) -> str:
+    if assess_id:
+        task = db.get(Assessment, assess_id)
+        if task is None:
+            raise ValueError("考核任务不存在")
+        return task.season
+    return "cooling" if 4 <= measure_time.month <= 10 else "heating"
+
+
+@router.post("", response_model=ReadingOut, status_code=201, summary="录入单条测温")
+def create_reading(payload: ReadingIn, db: Session = Depends(get_db), _: CurrentUser = Depends(require_any_member)):
+    try:
+        season = _season_of(db, payload.assess_id, payload.measure_time)
+        return record_reading(
+            db,
+            point_no=payload.point_no,
+            measure_time=payload.measure_time,
+            measure_seq=payload.measure_seq,
+            season=season,
+            temp_value=Decimal(payload.temp_value) if payload.temp_value else None,
+            compliance=payload.compliance,
+            assess_id=payload.assess_id,
+        )
+    except (ValueError, AttributeError, InvalidOperation) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/batch", response_model=list[ReadingOut], status_code=201, summary="批量录入（一次测温16测点）")
+def batch_create(payload: BatchReadingIn, db: Session = Depends(get_db), _: CurrentUser = Depends(require_any_member)):
+    task = db.get(Assessment, payload.assess_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="考核任务不存在")
+    results = []
+    try:
+        for item in payload.readings:
+            results.append(
+                record_reading(
+                    db,
+                    point_no=item.point_no,
+                    measure_time=item.measure_time,
+                    measure_seq=item.measure_seq,
+                    season=task.season,
+                    temp_value=Decimal(item.temp_value) if item.temp_value else None,
+                    compliance=item.compliance,
+                    assess_id=payload.assess_id,
+                )
+            )
+    except (ValueError, InvalidOperation) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return results
+
+
+@router.get("", response_model=list[ReadingOut], summary="测温记录列表")
+def list_readings(assess_id: int | None = None, db: Session = Depends(get_db)):
+    q = select(Reading).where(Reading.is_deleted.is_(False))
+    if assess_id is not None:
+        q = q.where(Reading.assess_id == assess_id)
+    rows = db.scalars(q.order_by(Reading.measure_time, Reading.id)).all()
+    point_nos = {p.id: p.point_no for p in db.scalars(select(Point)).all()}
+    for r in rows:
+        r.point_no = point_nos.get(r.point_id, "")
+    return rows
+
+
+@router.post("/import", summary="批量导入测温（Excel .xlsx 或 CSV，自动识别）")
+async def import_readings(
+    assess_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    _: CurrentUser = Depends(require_any_member),
+):
+    """导入列：测点编号/测温时间/测温次序/温度/符合性（中英文表头均可）。"""
+    task = db.get(Assessment, assess_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="考核任务不存在")
+
+    content = await file.read()
+    try:
+        rows, parse_errors = parse_rows(file.filename or "", content)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if parse_errors:
+        raise HTTPException(status_code=400, detail="; ".join(parse_errors))
+
+    imported, errors = 0, []
+    for idx, row in enumerate(rows, start=2):
+        try:
+            record_reading(
+                db,
+                point_no=str(row["point_no"]).strip(),
+                measure_time=datetime.fromisoformat(coerce_time(row["measure_time"])),
+                measure_seq=int(row["measure_seq"]),
+                season=task.season,
+                temp_value=Decimal(str(row["temp_value"]).strip()) if row.get("temp_value") not in (None, "") else None,
+                compliance=str(row["compliance"]).strip() if row.get("compliance") not in (None, "") else None,
+                assess_id=assess_id,
+            )
+            imported += 1
+        except (ValueError, InvalidOperation, KeyError) as e:
+            errors.append(f"第{idx}行: {e}")
+
+    return {
+        "imported": imported,
+        "failed": len(errors),
+        "errors": errors[:50],
+        "season": task.season,
+    }
+
+
+@router.get("/template", summary="下载测温导入模板（Excel）")
+def download_template():
+    from io import BytesIO
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "测温记录"
+    headers = ["测点编号", "测温时间", "测温次序", "温度", "符合性"]
+    ws.append(headers)
+    for cell in ws[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="4472C4")
+
+    # 示例行：空间测点填温度，供回水测点填符合性
+    ws.append(["T01", "2026-11-05 10:00:00", 1, "19.5", ""])
+    ws.append(["T15", "2026-11-05 10:00:00", 1, "", "符合"])
+
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    from urllib.parse import quote
+
+    filename = quote("测温导入模板.xlsx")
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+    )

@@ -1,0 +1,52 @@
+"""Pydantic 请求/响应模型层。"""
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+
+from pydantic import BaseModel, Field
+
+
+class ReadingIn(BaseModel):
+    point_no: str = Field(description="测点编号 T01-T16")
+    measure_time: datetime = Field(description="测温时间")
+    measure_seq: int = Field(ge=1, le=3, description="本月第几次测温")
+    temp_value: str | None = Field(default=None, description="温度值（空间测点必填）")
+    compliance: str | None = Field(default=None, description="符合/异常（供回水测点必填）")
+    assess_id: int | None = Field(default=None, description="关联考核任务ID")
+
+
+class BatchReadingIn(BaseModel):
+    assess_id: int
+    readings: list[ReadingIn]
+
+
+class ReadingOut(BaseModel):
+    id: int
+    point_no: str = ""
+    measure_time: datetime
+    measure_seq: int | None
+    temp_value: Decimal | None
+    compliance: str | None
+    is_qualified: bool | None
+    in_business_hour: bool
+
+    model_config = {"from_attributes": True}
+
+
+class TaskCreateIn(BaseModel):
+    month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="YYYY-MM")
+    measure_dates: list[str] = Field(description="3 次测温日期 YYYY-MM-DD（固定 3 次）")
+
+
+class TaskOut(BaseModel):
+    id: int
+    month: str
+    season: str
+    measure_dates: object
+    qualified_count: int
+    total_count: int
+    pass_rate: Decimal
+    status: str
+
+    model_config = {"from_attributes": True}

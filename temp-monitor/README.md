@@ -1,0 +1,112 @@
+# 温度监测管理平台 · 后端
+
+淄博商厦总店冷热联供项目。后端采用 Python 3.13+ / FastAPI / SQLAlchemy 2.0 / Pydantic v2。
+
+**本项目仅本地运行，不含移动端。甲方无能源管控平台，所有测温数据来自人工录入或 Excel/CSV 批量导入；签字件以扫描件形式存于本地目录。**
+
+业务规则依据《温度监测管理平台开发文档》，所有规则实现在 `app/core/`，与 Web 框架解耦，可独立测试；规则标注【规则】不可变更，技术实现标注【设计】可调整。
+
+## 快速开始
+
+```bash
+cd E:/TMMP/temp-monitor
+
+# 安装依赖（已装可跳过）
+pip install fastapi "uvicorn[standard]" pydantic pydantic-settings sqlalchemy pymysql \
+  python-jose[cryptography] passlib[bcrypt] openpyxl python-multipart pytest httpx alembic \
+  -i https://pypi.org/simple
+
+# 运行测试（44 个：规则引擎/服务层/导入解析/端到端闭环）
+pytest tests/ -v
+
+# 启动服务
+uvicorn app.main:app --reload --port 8000
+
+# 接口文档（Swagger UI）
+# http://localhost:8000/docs
+```
+
+首次启动会自动建表并写入 3 个本地账号（密码见 `.env.example`，可在 `.env` 覆盖）：
+
+| 账号 | 角色 | 说明 |
+|------|------|------|
+| admin | 管理员 | 测点维护、配置、审计日志 |
+| party_a | 甲方（用能方） | 结算确认/锁定、查询、全部报表 |
+| party_b | 乙方（供能服务商） | 测温录入/导入、结算发起、查询 |
+
+登录：`POST /api/v1/auth/login`，拿到 token 后在 Swagger 页面点「Authorize」填入 `Bearer <token>` 即可。
+
+## 测温数据录入流程
+
+1. 生成月度考核任务：`POST /assessments/tasks`（固定 3 次测温、48 条明细）；
+2. 下载模板：`GET /readings/template`（Excel，含中英文表头示例）；
+3. 填写后导入：`POST /readings/import?assess_id=<id>`，上传 `.xlsx` 或 `.csv`，自动识别表头；
+4. 汇总核算：`POST /assessments/tasks/{id}/summarize`；
+5. 生成结算单 → 签字扫描件归档 → 锁定。
+
+导入表头（中文/英文均可）：`测点编号/point_no`、`测温时间/measure_time`、`测温次序/measure_seq`、`温度/temp_value`、`符合性/compliance`。空间测点填温度，供回水测点填「符合/异常」。
+
+## 目录结构
+
+```
+app/
+  core/          规则引擎（rules/calculator/money/security）—— 纯标准库+JWT
+  models/        12 张 ORM 表（无自动采集/双轨表）
+  schemas/       Pydantic 请求/响应模型
+  api/v1/        API 路由（auth/points/calculation/assessments/readings/
+                settlements/reports/attachments）
+  services/      业务服务层（assessment/settlement/importer/
+                attachment/audit/bootstrap）
+  api/deps.py    本地鉴权与角色校验
+  middleware.py  HTTP 审计中间件（写操作留痕）
+  config.py/database.py/main.py
+tests/           单元测试 + 端到端闭环测试
+alembic/         数据库迁移配置
+storage/         本地附件目录（签字件/发票/账单，运行时自动生成）
+```
+
+## 配置
+
+复制 `.env.example` 为 `.env`。关键配置：
+
+| 配置项 | 默认值 | 说明 |
+|--------|--------|------|
+| DATABASE_URL | sqlite:///./temp_monitor.db | 仅本地运行，SQLite 足够 |
+| STORAGE_DIR | ./storage | 本地附件根目录 |
+| SECRET_KEY | change-me-in-production | JWT 签名密钥，建议修改 |
+
+## API 一览（28 个端点）
+
+| 分组 | 前缀 | 主要功能 |
+|------|------|----------|
+| 本地账号 | /auth | 登录、当前用户 |
+| 测点档案 | /points | 测点列表、新增（T01-T16 校验） |
+| 规则计算 | /calculation | 考核服务费试算、电费试算 |
+| 月度考核 | /assessments | 任务生成、48 条明细、汇总 |
+| 测温录入 | /readings | 单条录入、批量录入、Excel/CSV 导入、模板下载、记录查询 |
+| 结算单 | /settlements | 服务费/电费生成、状态流转、锁定 |
+| 历史报表 | /reports | 考核/结算档案、测点变更、审计日志、CSV 导出 |
+| 附件 | /attachments | 上传、下载、SHA256 哈希校验 |
+
+## 关键业务规则（对应开发文档 BR 编号）
+
+- 16 处测点统一编号 T01–T16，供回水为 T15/T16；
+- 每月固定 3 次测温，总次数 48；
+- 供热 8:00–21:30 / 18–22℃，供冷 8:00–22:00 / 24–28℃，仅营业时段内判定；
+- 档位含下界不含上界：≥95% 不扣，90%–95% 扣 2%，85%–90% 扣 5%，80%–85% 扣 10%，<80% 扣 15% 并整改；
+- 服务费基准 205,000.00 元；损耗率 6%；发票 9%；
+- 所有金额用 `Decimal`，禁止 `float`；
+- 本期不采用电子签章，线下签字后扫描件归档（BR-20）；
+- 测点版本、测温记录、考核结论、结算单、审计日志只追加不物理删除。
+
+## 开发状态
+
+- [x] 项目骨架与配置
+- [x] 核心规则引擎（达标判定/达标率/档位/服务费/电费/大写金额）
+- [x] 12 张核心表 ORM 模型
+- [x] 本地账号鉴权（三角色）与 HTTP 审计中间件
+- [x] 本地附件存储（SHA256 防替换）
+- [x] Excel/CSV 批量导入与模板下载
+- [x] 月度考核任务与结算单闭环
+- [x] 历史档案与统计报表
+- [x] 端到端集成测试（Excel 导入驱动的完整业务闭环）
