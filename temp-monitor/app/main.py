@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.responses import RedirectResponse, Response
 
 from .api.v1.assessments import router as assessments_router
 from .api.v1.attachments import router as attachments_router
@@ -52,6 +53,18 @@ app.include_router(
     attachments_router, prefix=f"{settings.api_prefix}/attachments", tags=["附件"]
 )
 app.include_router(reports_router, prefix=f"{settings.api_prefix}/reports", tags=["历史档案与报表"])
+
+
+@app.get("/", include_in_schema=False)
+def root():
+    """根路径直接跳转到接口文档，避免访问首页出现 404。"""
+    return RedirectResponse(url="/docs")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    """返回空图标响应，消除浏览器自动请求 favicon 产生的 404。"""
+    return Response(status_code=204)
 
 
 @app.get("/health", tags=["系统"], summary="健康检查")
