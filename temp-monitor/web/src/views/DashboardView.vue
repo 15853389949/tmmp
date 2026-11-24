@@ -1,0 +1,114 @@
+<template>
+  <div>
+    <div class="page-head">
+      <div>
+        <h1>工作台</h1>
+        <p>欢迎回来，{{ auth.displayName }}。以下是平台概览与业务办理入口。</p>
+      </div>
+    </div>
+
+    <div class="stat-grid" v-if="stats">
+      <div class="stat-card blue">
+        <div class="label">累计考核月份</div>
+        <div class="value">{{ stats.total_months }}</div>
+        <div class="foot">本地留存的考核档案</div>
+      </div>
+      <div class="stat-card green">
+        <div class="label">测点总数</div>
+        <div class="value">{{ pointCount }}</div>
+        <div class="foot">统一编号 T01–T16</div>
+      </div>
+      <div class="stat-card amber">
+        <div class="label">服务费结算单</div>
+        <div class="value">{{ serviceCount }}</div>
+        <div class="foot">含已确认与已锁定</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">转供电费结算单</div>
+        <div class="value">{{ powerCount }}</div>
+        <div class="foot">按 6% 损耗率核算</div>
+      </div>
+    </div>
+
+    <div class="card card-pad" style="margin-top:18px">
+      <h3 class="card-title">业务办理入口</h3>
+      <div class="stat-grid">
+        <RouterLink to="/readings" class="stat-card" style="cursor:pointer">
+          <div class="label">① 测温录入</div>
+          <div class="value" style="font-size:16px">导入本月测温数据 →</div>
+          <div class="foot">单条录入 / Excel / CSV 批量导入</div>
+        </RouterLink>
+        <RouterLink to="/assessments" class="stat-card" style="cursor:pointer">
+          <div class="label">② 月度考核</div>
+          <div class="value" style="font-size:16px">生成任务并汇总核算 →</div>
+          <div class="foot">固定每月 3 次共 48 条明细</div>
+        </RouterLink>
+        <RouterLink to="/settlements" class="stat-card" style="cursor:pointer">
+          <div class="label">③ 结算管理</div>
+          <div class="value" style="font-size:16px">生成结算单并流转 →</div>
+          <div class="foot">服务费 / 电费结算与锁定</div>
+        </RouterLink>
+        <RouterLink to="/reports" class="stat-card" style="cursor:pointer">
+          <div class="label">④ 历史报表</div>
+          <div class="value" style="font-size:16px">查询档案与导出 →</div>
+          <div class="foot">考核 / 结算 / 审计日志</div>
+        </RouterLink>
+      </div>
+    </div>
+
+    <div class="card card-pad" v-if="stats && stats.months.length">
+      <h3 class="card-title">达标率与扣费概览</h3>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead><tr><th>月份</th><th>达标率</th><th class="num">达标次数</th><th class="num">扣费金额</th><th class="num">应付金额</th></tr></thead>
+          <tbody>
+            <tr v-for="m in stats.months" :key="m.month">
+              <td>{{ m.month }}</td>
+              <td><span class="tag" :class="rateTag(m.pass_rate)">{{ m.pass_rate }}%</span></td>
+              <td class="num">{{ m.qualified }}</td>
+              <td class="num">{{ m.deduct_amount ?? '—' }}</td>
+              <td class="num money">{{ m.payable_amount ?? '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
+import { reportsApi, pointsApi, settlementsApi } from '@/api'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+const stats = ref<{ total_months: number; months: { month: string; pass_rate: string; qualified: number; deduct_amount: string | null; payable_amount: string | null }[] } | null>(null)
+const pointCount = ref(0)
+const serviceCount = ref(0)
+const powerCount = ref(0)
+
+function rateTag(rate: string) {
+  const n = Number(rate)
+  if (n >= 95) return 'ok'
+  if (n >= 85) return 'warn'
+  return 'bad'
+}
+
+onMounted(async () => {
+  try {
+    const [s, p, sv, pw] = await Promise.all([
+      reportsApi.summary(),
+      pointsApi.list(),
+      settlementsApi.listService(),
+      settlementsApi.listPower(),
+    ])
+    stats.value = s.data
+    pointCount.value = p.data.length
+    serviceCount.value = sv.data.length
+    powerCount.value = pw.data.length
+  } catch {
+    /* 工作台概览失败不影响页面使用 */
+  }
+})
+</script>

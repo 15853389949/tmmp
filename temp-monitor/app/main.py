@@ -1,10 +1,15 @@
-"""FastAPI 应用入口（本地运行，所有数据来自人工录入/导入）。"""
+"""FastAPI 应用入口（本地运行，所有数据来自人工录入/导入）。
+
+同时托管 Vue 前端构建产物（web/dist）：根路径返回登录页，/assets 为静态资源。
+"""
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.responses import RedirectResponse, Response
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
 
 from .api.v1.assessments import router as assessments_router
 from .api.v1.attachments import router as attachments_router
@@ -55,10 +60,16 @@ app.include_router(
 app.include_router(reports_router, prefix=f"{settings.api_prefix}/reports", tags=["历史档案与报表"])
 
 
-@app.get("/", include_in_schema=False)
-def root():
-    """根路径直接跳转到接口文档，避免访问首页出现 404。"""
-    return RedirectResponse(url="/docs")
+# ---------- 前端静态资源托管 ----------
+WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
+HAS_WEB = (WEB_DIST / "index.html").is_file()
+
+if HAS_WEB:
+    app.mount(
+        "/assets",
+        StaticFiles(directory=WEB_DIST / "assets"),
+        name="assets",
+    )
 
 
 @app.get("/favicon.ico", include_in_schema=False)
@@ -70,3 +81,22 @@ def favicon():
 @app.get("/health", tags=["系统"], summary="健康检查")
 def health():
     return {"status": "ok", "app": settings.app_name, "mode": "local"}
+
+
+@app.get("/", include_in_schema=False)
+def root():
+    """根路径：有前端构建产物则返回登录页，否则回退到接口文档。"""
+    if HAS_WEB:
+        return FileResponse(WEB_DIST / "index.html")
+    return Response(
+        content='<meta http-equiv="refresh" content="0;url=/docs">前端尚未构建，跳转接口文档…',
+        media_type="text/html; charset=utf-8",
+    )
+
+
+# SPA 兜底：非 API 的未知路径回退到 index.html；API 路径仍返回 404 JSON，避免掩盖接口错误。
+@app.get("/{full_path:path}", include_in_schema=False)
+def spa_fallback(full_path: str):
+    if not HAS_WEB or full_path.startswith("api/") or full_path.startswith("assets/"):
+        raise HTTPException(status_code=404, detail="未找到资源")
+    return FileResponse(WEB_DIST / "index.html")

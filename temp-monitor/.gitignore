@@ -18,3 +18,7 @@ venv/
 # IDE
 .idea/
 .vscode/
+
+# 前端依赖（构建产物 web/dist 需入库，双击 start.bat 即用，无需 Node 环境）
+web/node_modules/
+web/.vite/

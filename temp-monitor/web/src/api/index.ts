@@ -1,0 +1,104 @@
+import http from './http'
+
+export interface LoginResult {
+  access_token: string
+  token_type: string
+  username: string
+  real_name: string
+  role: string
+}
+
+export const authApi = {
+  login: (username: string, password: string) =>
+    http.post<LoginResult>('/auth/login', { username, password }),
+  me: () => http.get('/auth/me'),
+}
+
+export const pointsApi = {
+  list: () => http.get('/points'),
+  create: (payload: { point_no: string; floor: string; location: string; point_type: string }) =>
+    http.post('/points', payload),
+}
+
+export const readingsApi = {
+  list: (assessId?: number) =>
+    http.get('/readings', { params: assessId ? { assess_id: assessId } : {} }),
+  create: (payload: Record<string, unknown>) => http.post('/readings', payload),
+  batch: (payload: { assess_id: number; readings: Record<string, unknown>[] }) =>
+    http.post('/readings/batch', payload),
+  import: (assessId: number, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return http.post(`/readings/import?assess_id=${assessId}`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
+  templateUrl: () => '/api/v1/readings/template',
+}
+
+export const assessmentsApi = {
+  listTasks: () => http.get('/assessments/tasks'),
+  createTask: (payload: { month: string; measure_dates: string[] }) =>
+    http.post('/assessments/tasks', payload),
+  getTask: (id: number) => http.get(`/assessments/tasks/${id}`),
+  items: (id: number) => http.get(`/assessments/tasks/${id}/items`),
+  summarize: (id: number) => http.post(`/assessments/tasks/${id}/summarize`),
+}
+
+export const calculationApi = {
+  assessment: (qualifiedCount: number, otherDeductAmount = '0') =>
+    http.post('/calculation/assessment', {
+      qualified_count: qualifiedCount,
+      other_deduct_amount: otherDeductAmount,
+    }),
+  powerFee: (payload: {
+    party_a_price: string
+    start_reading: string
+    end_reading: string
+    multiplier?: string
+  }) => http.post('/calculation/power-fee', payload),
+}
+
+export const settlementsApi = {
+  listService: () => http.get('/settlements/service'),
+  genService: (payload: { month: string; other_deduct_amount?: string; other_deduct_note?: string }) =>
+    http.post('/settlements/service', payload),
+  listPower: () => http.get('/settlements/power'),
+  genPower: (payload: {
+    month: string
+    party_a_price: string
+    bill_no: string
+    start_reading: string
+    end_reading: string
+    multiplier?: string
+  }) => http.post('/settlements/power', payload),
+  transitionService: (id: number, payload: { action: string; sign_file_id?: number }) =>
+    http.post(`/settlements/service/${id}/transition`, payload),
+  transitionPower: (id: number, payload: { action: string; sign_file_id?: number }) =>
+    http.post(`/settlements/power/${id}/transition`, payload),
+  serviceSummary: (id: number) => http.get(`/settlements/service/${id}/summary`),
+}
+
+export const reportsApi = {
+  assessments: () => http.get('/reports/assessments'),
+  settlements: () => http.get('/reports/settlements'),
+  pointVersions: () => http.get('/reports/point-versions'),
+  auditLogs: (operator?: string) =>
+    http.get('/reports/audit-logs', { params: operator ? { operator } : {} }),
+  summary: () => http.get('/reports/summary'),
+  exportUrl: () => '/api/v1/reports/export/assessments.csv',
+}
+
+export const attachmentsApi = {
+  upload: (bizType: string, bizId: number, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return http.post(
+      `/attachments/upload?biz_type=${encodeURIComponent(bizType)}&biz_id=${bizId}`,
+      form,
+      { headers: { 'Content-Type': 'multipart/form-data' } },
+    )
+  },
+  downloadUrl: (id: number) => `/api/v1/attachments/${id}/download`,
+  verify: (id: number) => http.get(`/attachments/${id}/verify`),
+}

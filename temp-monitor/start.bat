@@ -58,12 +58,12 @@ if /i "%~1"=="--check" (
 REM ========== 2. 启动服务 ==========
 echo  [信息] 正在启动服务，数据库会在首次启动时自动初始化...
 echo  [信息] 服务地址: http://127.0.0.1:8000
-echo  [信息] 接口文档: http://127.0.0.1:8000/docs
+echo  [信息] 登录页面: http://127.0.0.1:8000/
 echo  [信息] 按 Ctrl+C 停止服务
 echo.
 
 if /i not "%~1"=="--no-browser" (
-    start "" "http://127.0.0.1:8000/docs"
+    start "" "http://127.0.0.1:8000/"
 )
 
 "%PYEXE%" -m uvicorn app.main:app --host 127.0.0.1 --port 8000

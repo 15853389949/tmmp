@@ -1,21 +1,36 @@
-# 温度监测管理平台 · 后端
+# 温度监测管理平台
 
-淄博商厦总店冷热联供项目。后端采用 Python 3.13+ / FastAPI / SQLAlchemy 2.0 / Pydantic v2。
+淄博商厦总店冷热联供项目。本地 Web 应用：Vue 3 前端 + Python FastAPI 后端 + SQLite。
 
 **本项目仅本地运行，不含移动端。甲方无能源管控平台，所有测温数据来自人工录入或 Excel/CSV 批量导入；签字件以扫描件形式存于本地目录。**
+
+程序启动后浏览器打开登录页，用本地账号登录后即可办理业务：测点档案、测温录入、月度考核、结算管理、历史报表、附件管理。
 
 业务规则依据《温度监测管理平台开发文档》，所有规则实现在 `app/core/`，与 Web 框架解耦，可独立测试；规则标注【规则】不可变更，技术实现标注【设计】可调整。
 
 ## 一键启动（Windows）
 
-双击项目目录下的 `start.bat` 即可启动服务，并自动打开接口文档 `http://127.0.0.1:8000/docs`。
+双击项目目录下的 `start.bat` 即可启动服务，并自动打开登录页 `http://127.0.0.1:8000/`。
 
 - 脚本自动探测已安装依赖的 Python：项目 `.venv` → WorkBuddy 内置 Python → PATH 中的 `python`，优先使用项目独立虚拟环境；
 - 首次启动自动建表并写入 3 个本地账号；按 `Ctrl+C` 停止服务；
 - `start.bat --check`：仅做环境自检，不启动服务（排查"找不到模块"时先跑它）；
 - `start.bat --no-browser`：启动服务但不自动打开浏览器。
 
-> 项目已建立独立虚拟环境 `.venv/`，依赖全部安装其中，双击 `start.bat` 会自动使用它。`.venv/` 已加入 `.gitignore`，不会被提交。
+> 项目已建立独立虚拟环境 `.venv/`；前端产物已构建到 `web/dist/` 并随代码提交，由 FastAPI 直接托管，无需 Node 环境、无需单独启动前端服务。仅 `.venv/` 与 `web/node_modules/` 被忽略提交。
+
+## 前端（Vue 3）
+
+前端源码在 `web/`，采用 Vite + Vue 3 + TypeScript + Vue Router + Pinia + Axios。开发时可用热更新：
+
+```bash
+cd E:/TMMP/temp-monitor/web
+npm install                      # 已装可跳过
+npm run dev                      # http://localhost:5173，/api 代理到 8000
+npm run build                    # 构建到 web/dist/，由后端托管
+```
+
+登录页演示账号见下方表格；登录后侧边栏即为业务办理入口。JWT 保存在浏览器 localStorage，请求由 Axios 拦截器自动注入 `Bearer` 头，401 时自动跳回登录页。
 
 ## 快速开始（虚拟环境）
 
@@ -80,7 +95,12 @@ app/
   api/deps.py    本地鉴权与角色校验
   middleware.py  HTTP 审计中间件（写操作留痕）
   config.py/database.py/main.py
-tests/           单元测试 + 端到端闭环测试
+web/             Vue 3 前端源码（Vite/TS/Router/Pinia）
+  src/views/     登录页 + 6 个业务页面
+  src/api/       Axios 封装（JWT 注入/401 拦截）+ 端点定义
+  src/stores/    鉴权状态
+  dist/          构建产物（由 FastAPI 托管，npm run build 生成）
+tests/           单元测试 + 端到端闭环测试 + 应用路由测试
 alembic/         数据库迁移配置
 storage/         本地附件目录（签字件/发票/账单，运行时自动生成）
 ```
@@ -130,3 +150,6 @@ storage/         本地附件目录（签字件/发票/账单，运行时自动�
 - [x] 月度考核任务与结算单闭环
 - [x] 历史档案与统计报表
 - [x] 端到端集成测试（Excel 导入驱动的完整业务闭环）
+- [x] Vue 3 前端：登录页 + 工作台 + 测点/测温/考核/结算/报表/附件 6 大业务页面
+- [x] 前端由 FastAPI 托管，启动即登录页，登录后按角色办理业务
+- [x] 全量测试 49 个通过（规则/服务/导入/端到端/路由）
