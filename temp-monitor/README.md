@@ -10,31 +10,40 @@
 
 双击项目目录下的 `start.bat` 即可启动服务，并自动打开接口文档 `http://127.0.0.1:8000/docs`。
 
-- 脚本自动探测已安装依赖的 Python：项目 `.venv` → WorkBuddy 内置 Python → PATH 中的 `python`，避免因系统默认 Python（如 Anaconda）未装依赖而启动失败；
+- 脚本自动探测已安装依赖的 Python：项目 `.venv` → WorkBuddy 内置 Python → PATH 中的 `python`，优先使用项目独立虚拟环境；
 - 首次启动自动建表并写入 3 个本地账号；按 `Ctrl+C` 停止服务；
 - `start.bat --check`：仅做环境自检，不启动服务（排查"找不到模块"时先跑它）；
 - `start.bat --no-browser`：启动服务但不自动打开浏览器。
 
-> 若自检提示"未找到已安装依赖的 Python"，先按下方命令安装依赖，或在项目目录建立虚拟环境 `.venv` 后重装依赖。
+> 项目已建立独立虚拟环境 `.venv/`，依赖全部安装其中，双击 `start.bat` 会自动使用它。`.venv/` 已加入 `.gitignore`，不会被提交。
 
-## 快速开始
+## 快速开始（虚拟环境）
+
+项目已自带 `.venv/`，日常命令直接用其中的 Python：
 
 ```bash
 cd E:/TMMP/temp-monitor
-
-# 安装依赖（已装可跳过）
-pip install fastapi "uvicorn[standard]" pydantic pydantic-settings sqlalchemy pymysql \
-  python-jose[cryptography] passlib[bcrypt] openpyxl python-multipart pytest httpx alembic \
-  -i https://pypi.org/simple
+PY=.venv/Scripts/python.exe    # Windows；脚本探测用的也是这个解释器
 
 # 运行测试（44 个：规则引擎/服务层/导入解析/端到端闭环）
-pytest tests/ -v
+$PY -m pytest -q
 
 # 启动服务
-uvicorn app.main:app --reload --port 8000
+$PY -m uvicorn app.main:app --reload --port 8000
 
 # 接口文档（Swagger UI）
 # http://localhost:8000/docs
+```
+
+如需重建虚拟环境：
+
+```bash
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install --upgrade pip
+.venv/Scripts/python.exe -m pip install "fastapi>=0.110" "uvicorn[standard]>=0.27" \
+  "pydantic>=2.6" "pydantic-settings>=2.2" "SQLAlchemy>=2.0" "PyMySQL>=1.1" \
+  "python-jose[cryptography]>=3.3" "passlib[bcrypt]>=1.7" "python-multipart>=0.0.9" \
+  openpyxl "pytest>=8.0" "httpx>=0.27" "alembic>=1.13" -i https://pypi.org/simple
 ```
 
 首次启动会自动建表并写入 3 个本地账号（密码见 `.env.example`，可在 `.env` 覆盖）：
