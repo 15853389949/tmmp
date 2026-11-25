@@ -16,7 +16,7 @@
       <div class="stat-card green">
         <div class="label">测点总数</div>
         <div class="value">{{ pointCount }}</div>
-        <div class="foot">统一编号 T01–T16</div>
+        <div class="foot">空间 T01–T14 · 机房 G01/G02</div>
       </div>
       <div class="stat-card amber">
         <div class="label">服务费结算单</div>

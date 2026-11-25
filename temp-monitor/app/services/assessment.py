@@ -1,7 +1,7 @@
 """考核任务服务：月度任务生成、测温录入、48 次明细汇总。
 
 核心口径（BR-01/02/05/06/07/08）：
-- 每月固定 3 次测温，16 测点（T01-T16，含供回水 T15/T16）= 48 次；
+- 每月固定 3 次测温，16 测点（空间 T01-T14 + 机房供回水 G01/G02）= 48 次；
 - 所有测温数据来自人工录入/导入；
 - 仅营业时段内的数据参与达标判定。
 """
@@ -50,7 +50,7 @@ def create_month_task(db: Session, month: str, measure_dates: list[str]) -> Asse
         select(Point).where(Point.is_deleted.is_(False)).order_by(Point.point_no)
     ).all()
     if len(points) != TOTAL_POINTS:
-        raise ValueError(f"测点应为 {TOTAL_POINTS} 处（T01-T16），当前 {len(points)} 处")
+        raise ValueError(f"测点应为 {TOTAL_POINTS} 处（T01-T14 + G01/G02），当前 {len(points)} 处")
 
     task = Assessment(
         month=month,

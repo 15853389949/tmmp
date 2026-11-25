@@ -29,9 +29,10 @@ def client():
     # 种子：本地账号 + 16 测点
     from app.services.bootstrap import ensure_defaults
     ensure_defaults(session)
-    for i in range(1, 17):
+    nos = [f"T{i:02d}" for i in range(1, 15)] + ["G01", "G02"]
+    for i, no in enumerate(nos, start=1):
         session.add(Point(
-            point_no=f"T{i:02d}",
+            point_no=no,
             floor="机房" if i > 14 else f"{i}F",
             location=f"位置{i}",
             point_type="water" if i > 14 else "spatial",
@@ -81,13 +82,14 @@ def test_full_business_loop(client):
     wb = Workbook()
     ws = wb.active
     ws.append(["测点编号", "测温时间", "测温次序", "温度", "符合性"])
+    nos = [f"T{i:02d}" for i in range(1, 15)] + ["G01", "G02"]
     for seq, day in enumerate([5, 15, 25], start=1):
-        for i in range(1, 17):
+        for i, no in enumerate(nos, start=1):
             if i > 14:
-                ws.append([f"T{i:02d}", f"2026-11-{day:02d} 10:00:00", seq, "", "符合"])
+                ws.append([no, f"2026-11-{day:02d} 10:00:00", seq, "", "符合"])
             else:
                 temp = "15" if (seq == 1 and i <= 3) else "19"
-                ws.append([f"T{i:02d}", f"2026-11-{day:02d} 10:00:00", seq, temp, ""])
+                ws.append([no, f"2026-11-{day:02d} 10:00:00", seq, temp, ""])
     buf = BytesIO()
     wb.save(buf)
     r = c.post(

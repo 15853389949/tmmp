@@ -40,8 +40,8 @@ def ensure_defaults(db: Session) -> None:
         "total_points": "16",
         "measure_times_per_month": "3",
         "temp_heating_low": "18",
-        "temp_heating_high": "22",
-        "temp_cooling_low": "24",
+        "temp_heating_high": "",     # 供热 18℃及以上，上限不限
+        "temp_cooling_low": "",      # 供冷 28℃及以下，下限不限
         "temp_cooling_high": "28",
         "business_heating_start": "08:00",
         "business_heating_end": "21:30",

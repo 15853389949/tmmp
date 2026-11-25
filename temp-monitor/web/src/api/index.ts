@@ -18,6 +18,8 @@ export const pointsApi = {
   list: () => http.get('/points'),
   create: (payload: { point_no: string; floor: string; location: string; point_type: string }) =>
     http.post('/points', payload),
+  update: (id: number, payload: { point_no: string; floor: string; location: string; point_type: string }) =>
+    http.put(`/points/${id}`, payload),
 }
 
 export const readingsApi = {

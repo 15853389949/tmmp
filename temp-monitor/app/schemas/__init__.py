@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 
 class ReadingIn(BaseModel):
-    point_no: str = Field(description="测点编号 T01-T16")
+    point_no: str = Field(description="测点编号 T01-T14 / G01-G02")
     measure_time: datetime = Field(description="测温时间")
     measure_seq: int = Field(ge=1, le=3, description="本月第几次测温")
     temp_value: str | None = Field(default=None, description="温度值（空间测点必填）")

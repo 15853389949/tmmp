@@ -29,9 +29,11 @@ def test_db():
 @pytest.fixture
 def seeded_points(test_db):
     points = []
-    for i in range(1, 17):
+    # 空间测点 T01-T14；机房供回水测点 G01/G02（2026-11-25 修正）
+    nos = [f"T{i:02d}" for i in range(1, 15)] + ["G01", "G02"]
+    for i, no in enumerate(nos, start=1):
         p = Point(
-            point_no=f"T{i:02d}",
+            point_no=no,
             floor="机房" if i > 14 else f"{i}F",
             location=f"位置{i}",
             point_type="water" if i > 14 else "spatial",

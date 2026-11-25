@@ -43,7 +43,7 @@ def judge_qualified(
 ) -> bool:
     """单点达标判定（BR-03/04/06/07）。
 
-    - 空间测点：营业时段内且温度落在区间内（两端含）为达标；
+    - 空间测点：营业时段内且温度满足单边界（供热 >=18℃、供冷 <=28℃）为达标；
     - 供回水测点：按"符合/异常"人工判定，计入分母；
     - 营业时段外不参与判定（调用方应据此不写入考核明细）。
     """
@@ -57,7 +57,11 @@ def judge_qualified(
         raise ValueError("空间测点必须提供 temp_value")
 
     standard = SEASON_STANDARDS[season]
-    return standard.temp_low <= temp_value <= standard.temp_high
+    if standard.temp_low is not None and temp_value < standard.temp_low:
+        return False
+    if standard.temp_high is not None and temp_value > standard.temp_high:
+        return False
+    return True
 
 
 def calc_pass_rate(qualified_count: int) -> Decimal:

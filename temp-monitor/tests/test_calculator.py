@@ -30,17 +30,20 @@ def test_heating_outside_business_hours_not_counted():
     assert judge_qualified(PointType.SPATIAL, Season.HEATING, time(22, 0), Decimal("20")) is False
 
 
-def test_temperature_boundaries_inclusive():
-    """温度区间两端均含：18℃ 与 22℃ 均达标。"""
+def test_heating_temperature_single_boundary():
+    """供热单边界：18℃及以上均达标（含 22℃以上），低于 18℃ 不达标。"""
     assert judge_qualified(PointType.SPATIAL, Season.HEATING, time(10, 0), Decimal("18")) is True
     assert judge_qualified(PointType.SPATIAL, Season.HEATING, time(10, 0), Decimal("22")) is True
+    assert judge_qualified(PointType.SPATIAL, Season.HEATING, time(10, 0), Decimal("25")) is True
     assert judge_qualified(PointType.SPATIAL, Season.HEATING, time(10, 0), Decimal("17.99")) is False
-    assert judge_qualified(PointType.SPATIAL, Season.HEATING, time(10, 0), Decimal("22.01")) is False
 
 
-def test_cooling_out_of_range():
-    assert judge_qualified(PointType.SPATIAL, Season.COOLING, time(12, 0), Decimal("29")) is False
-    assert judge_qualified(PointType.SPATIAL, Season.COOLING, time(12, 0), Decimal("26")) is True
+def test_cooling_temperature_single_boundary():
+    """供冷单边界：28℃及以下均达标（含 24℃以下），高于 28℃ 不达标。"""
+    assert judge_qualified(PointType.SPATIAL, Season.COOLING, time(12, 0), Decimal("28")) is True
+    assert judge_qualified(PointType.SPATIAL, Season.COOLING, time(12, 0), Decimal("24")) is True
+    assert judge_qualified(PointType.SPATIAL, Season.COOLING, time(12, 0), Decimal("20")) is True
+    assert judge_qualified(PointType.SPATIAL, Season.COOLING, time(12, 0), Decimal("28.01")) is False
 
 
 def test_water_point_by_compliance():

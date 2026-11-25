@@ -14,11 +14,11 @@ from .base import Base, CommonMixin
 
 
 class Point(Base, CommonMixin):
-    """测点台账（BR-01/BR-02：统一编号 T01-T16）。"""
+    """测点台账（空间 T01-T14 + 机房供回水 G01/G02）。"""
     __tablename__ = "biz_point"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    point_no: Mapped[str] = mapped_column(String(16), unique=True, index=True, comment="统一编号T01-T16")
+    point_no: Mapped[str] = mapped_column(String(16), unique=True, index=True, comment="空间T01-T14/机房G01-G02")
     floor: Mapped[str] = mapped_column(String(8), comment="楼层 B1/1F-6F")
     location: Mapped[str] = mapped_column(String(200), comment="具体位置")
     point_type: Mapped[str] = mapped_column(String(16), comment="spatial/water")

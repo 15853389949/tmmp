@@ -17,11 +17,12 @@ def test_season_mapping():
 
 
 def test_business_hours_and_judgement():
-    # 供热季 8:00-21:30，18-22℃
+    # 供热季 8:00-21:30，18℃及以上（单边界）
     assert in_business_hours(datetime(2026, 11, 5, 10, 0).time(), Season.HEATING)
     assert not in_business_hours(datetime(2026, 11, 5, 23, 0).time(), Season.HEATING)
     assert judge_qualified(PointType.SPATIAL, Season.HEATING, datetime(2026, 11, 5, 10, 0).time(), Decimal("20"))
-    assert not judge_qualified(PointType.SPATIAL, Season.HEATING, datetime(2026, 11, 5, 10, 0).time(), Decimal("23"))
+    assert judge_qualified(PointType.SPATIAL, Season.HEATING, datetime(2026, 11, 5, 10, 0).time(), Decimal("23"))
+    assert not judge_qualified(PointType.SPATIAL, Season.HEATING, datetime(2026, 11, 5, 10, 0).time(), Decimal("17.9"))
     assert judge_qualified(PointType.WATER, Season.HEATING, datetime(2026, 11, 5, 10, 0).time(), compliance="符合")
     assert not judge_qualified(PointType.WATER, Season.HEATING, datetime(2026, 11, 5, 10, 0).time(), compliance="异常")
 
@@ -34,11 +35,12 @@ def test_record_and_summarize(test_db, seeded_points):
 
     assert test_db.query(AssessmentItem).filter_by(assess_id=task.id).count() == 48
 
+    nos = [f"T{i:02d}" for i in range(1, 15)] + ["G01", "G02"]
     for seq, day in enumerate([5, 15, 25], start=1):
-        for i in range(1, 17):
+        for i, no in enumerate(nos, start=1):
             is_water = i > 14
             payload = dict(
-                point_no=f"T{i:02d}",
+                point_no=no,
                 measure_time=datetime(2026, 11, day, 10, 0),
                 measure_seq=seq,
                 season="heating",

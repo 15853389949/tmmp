@@ -19,7 +19,7 @@ class Season(str, Enum):
 class PointType(str, Enum):
     """测点类型"""
     SPATIAL = "spatial"   # 空间测点 T01-T14
-    WATER = "water"       # 供回水测点 T15/T16
+    WATER = "water"       # 供回水测点 G01/G02
 
 
 class UserRole(str, Enum):
@@ -31,28 +31,33 @@ class UserRole(str, Enum):
 
 @dataclass(frozen=True)
 class SeasonStandard:
-    """供能季标准：营业时段 + 达标温度区间"""
+    """供能季标准：营业时段 + 达标温度（单边界）
+
+    temp_low / temp_high 为 None 表示该方向不设限：
+    - 供热：t >= 18℃（18–22℃及以上，无上限）
+    - 供冷：t <= 28℃（24及以下–28℃，无下限）
+    """
     season: Season
     business_start: str          # HH:MM
     business_end: str            # HH:MM
-    temp_low: Decimal
-    temp_high: Decimal
+    temp_low: Decimal | None
+    temp_high: Decimal | None
 
 
-# BR-03 / BR-04：供热 8:00-21:30 18-22℃；供冷 8:00-22:00 24-28℃
+# BR-03 / BR-04（2026-11-25 修正）：供热 8:00-21:30 18℃及以上；供冷 8:00-22:00 28℃及以下
 SEASON_STANDARDS: dict[Season, SeasonStandard] = {
     Season.HEATING: SeasonStandard(
         season=Season.HEATING,
         business_start="08:00",
         business_end="21:30",
         temp_low=Decimal("18"),
-        temp_high=Decimal("22"),
+        temp_high=None,
     ),
     Season.COOLING: SeasonStandard(
         season=Season.COOLING,
         business_start="08:00",
         business_end="22:00",
-        temp_low=Decimal("24"),
+        temp_low=None,
         temp_high=Decimal("28"),
     ),
 }

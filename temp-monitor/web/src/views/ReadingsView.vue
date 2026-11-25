@@ -10,11 +10,12 @@
 
     <div class="card card-pad">
       <h3 class="card-title">选择考核任务</h3>
-      <div class="inline-form">
+      <p class="muted small">选中任务后，录入/导入的测温数据才归集到该月并参与 48 条明细核算；同时决定按供热季还是供冷季判定达标。批量导入必须先选任务。</p>
+      <div class="inline-form mt-6">
         <div class="form-field mnw-260">
           <label>月度考核任务</label>
           <select v-model="selectedTaskId" @change="onTaskChange">
-            <option :value="undefined">（不关联任务，直接录入）</option>
+            <option :value="undefined">仅记录，不参与考核汇总</option>
             <option v-for="t in tasks" :key="t.id" :value="t.id">{{ t.month }} · {{ t.season === 'heating' ? '供热季' : '供冷季' }} · {{ t.status }}</option>
           </select>
         </div>
@@ -51,7 +52,7 @@
         </div>
         <button class="btn primary" type="submit" :disabled="submitting">录入</button>
       </form>
-      <p class="muted small">提示：空间测点填温度值，供回水测点（T15/T16）填符合性。</p>
+      <p class="muted small">提示：空间测点填温度值，供回水测点（G01/G02）填符合性。</p>
     </div>
 
     <div class="card card-pad">
@@ -128,9 +129,8 @@ const fileInput = ref<HTMLInputElement | null>(null)
 
 const single = reactive({ point_no: '', measure_time: '', measure_seq: 1, temp_value: '', compliance: '' })
 const currentTask = computed(() => tasks.value.find((t) => t.id === selectedTaskId.value))
-const filteredReadings = computed(() =>
-  selectedTaskId.value ? readings.value : readings.value,
-)
+// 列表已由后端按 assess_id 过滤（见 loadReadings），此处直接使用
+const filteredReadings = computed(() => readings.value)
 
 function formatTime(t: string) {
   return t ? t.replace('T', ' ').slice(0, 19) : ''
