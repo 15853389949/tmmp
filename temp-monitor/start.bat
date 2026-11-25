@@ -63,7 +63,8 @@ echo  [信息] 按 Ctrl+C 停止服务
 echo.
 
 if /i not "%~1"=="--no-browser" (
-    start "" "http://127.0.0.1:8000/"
+    REM 后台探测服务就绪后再打开浏览器，避免抢跑导致"该页无法访问"
+    start "" /b "%PYEXE%" open_browser.py
 )
 
 "%PYEXE%" -m uvicorn app.main:app --host 127.0.0.1 --port 8000
