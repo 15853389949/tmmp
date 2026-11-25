@@ -18,6 +18,14 @@ def test_root_serves_frontend_or_fallback():
         assert "/docs" in r.text
 
 
+def test_html_not_cached():
+    """HTML 入口必须禁止缓存，否则旧 HTML 引用已删除的哈希资源会导致首屏白屏。"""
+    for path in ("/", "/some/spa/route"):
+        r = client.get(path)
+        assert r.status_code == 200
+        assert "no-store" in r.headers.get("cache-control", "").lower()
+
+
 def test_favicon_no_404():
     r = client.get("/favicon.ico")
     assert r.status_code == 204

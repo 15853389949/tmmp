@@ -13,6 +13,9 @@ import webbrowser
 BASE = "http://127.0.0.1:8000"
 HEALTH = f"{BASE}/health"
 TIMEOUT_SECONDS = 40
+# 每次启动用不同的查询参数打开首页，绕过浏览器可能残留的旧 index.html 缓存，
+# 避免旧 HTML 引用已被重新构建删除的 JS 文件导致首屏白屏。
+LAUNCH_URL = f"{BASE}/?t={int(time.time())}"
 
 
 def wait_ready() -> bool:
@@ -34,7 +37,7 @@ def main() -> int:
     if "--probe-only" in sys.argv:
         print("ready" if ready else "timeout")
         return 0 if ready else 1
-    webbrowser.open(BASE + "/")
+    webbrowser.open(LAUNCH_URL)
     return 0 if ready else 1
 
 

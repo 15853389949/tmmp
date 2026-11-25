@@ -83,14 +83,20 @@ def health():
     return {"status": "ok", "app": settings.app_name, "mode": "local"}
 
 
+# HTML 入口禁止缓存：index.html 引用带哈希的 JS/CSS，一旦浏览器缓存了旧 HTML，
+# 其中的旧文件名在重新构建后会被删除，导致首屏请求 404 白屏（刷新后才恢复）。
+NO_CACHE = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"}
+
+
 @app.get("/", include_in_schema=False)
 def root():
     """根路径：有前端构建产物则返回登录页，否则回退到接口文档。"""
     if HAS_WEB:
-        return FileResponse(WEB_DIST / "index.html")
+        return FileResponse(WEB_DIST / "index.html", headers=NO_CACHE)
     return Response(
         content='<meta http-equiv="refresh" content="0;url=/docs">前端尚未构建，跳转接口文档…',
         media_type="text/html; charset=utf-8",
+        headers=NO_CACHE,
     )
 
 
@@ -99,4 +105,4 @@ def root():
 def spa_fallback(full_path: str):
     if not HAS_WEB or full_path.startswith("api/") or full_path.startswith("assets/"):
         raise HTTPException(status_code=404, detail="未找到资源")
-    return FileResponse(WEB_DIST / "index.html")
+    return FileResponse(WEB_DIST / "index.html", headers=NO_CACHE)
