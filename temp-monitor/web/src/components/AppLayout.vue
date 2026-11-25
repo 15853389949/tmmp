@@ -55,6 +55,7 @@
       </header>
       <main class="content"><RouterView /></main>
     </div>
+    <ToastHost />
   </div>
 </template>
 
@@ -62,6 +63,7 @@
 import { computed } from 'vue'
 import { useRoute, useRouter, RouterLink, RouterView } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import ToastHost from '@/components/ToastHost.vue'
 
 const route = useRoute()
 const router = useRouter()

@@ -10,7 +10,7 @@
 
     <div class="card card-pad" v-if="showForm">
       <h3 class="card-title">新增测点</h3>
-      <div v-if="formError" class="login-error">{{ formError }}</div>
+      <div v-if="formError" class="msg-error">{{ formError }}</div>
       <form class="inline-form" @submit.prevent="onCreate">
         <div class="form-field">
           <label>测点编号</label>

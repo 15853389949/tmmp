@@ -12,7 +12,7 @@
 
     <div class="card card-pad" v-if="showCreate">
       <h3 class="card-title">生成月度考核任务</h3>
-      <div v-if="createError" class="login-error">{{ createError }}</div>
+      <div v-if="createError" class="msg-error">{{ createError }}</div>
       <form class="inline-form" @submit.prevent="onCreate">
         <div class="form-field">
           <label>考核月份</label>
@@ -67,7 +67,6 @@
 
     <div class="card card-pad" v-if="detailTask">
       <h3 class="card-title">{{ detailTask.month }} 考核明细（{{ items.length }} 条）</h3>
-      <p v-if="msg" :class="msgOk ? 'hint-box' : 'login-error'">{{ msg }}</p>
       <div class="table-wrap">
         <table class="tbl">
           <thead>
@@ -96,6 +95,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { assessmentsApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { useToastStore } from '@/stores/toast'
 
 interface Task { id: number; month: string; season: string; qualified_count: number; total_count: number; pass_rate: string; status: string; measure_dates: string[] }
 interface Item { point_no: string; floor: string; location: string; measure_seq: number; is_qualified: boolean | null; judge_basis: string | null }
@@ -109,8 +109,7 @@ const creating = ref(false)
 const showCreate = ref(false)
 const createError = ref('')
 const summarizingId = ref<number | null>(null)
-const msg = ref('')
-const msgOk = ref(true)
+const toast = useToastStore()
 
 const now = new Date()
 const createForm = reactive({
@@ -151,23 +150,19 @@ async function onCreate() {
 
 async function viewDetail(t: Task) {
   detailTask.value = t
-  msg.value = ''
   items.value = (await assessmentsApi.items(t.id)).data
 }
 
 async function onSummarize(t: Task) {
   summarizingId.value = t.id
-  msg.value = ''
   try {
     const { data } = await assessmentsApi.summarize(t.id)
     Object.assign(t, data)
     detailTask.value = t
     items.value = (await assessmentsApi.items(t.id)).data
-    msgOk.value = true
-    msg.value = `汇总完成：达标 ${data.qualified_count}/${data.total_count}，达标率 ${data.pass_rate}%`
+    toast.success(`汇总完成：达标 ${data.qualified_count}/${data.total_count}，达标率 ${data.pass_rate}%`)
   } catch (e) {
-    msgOk.value = false
-    msg.value = e instanceof Error ? e.message : '汇总失败'
+    toast.error(e instanceof Error ? e.message : '汇总失败')
   } finally {
     summarizingId.value = null
   }

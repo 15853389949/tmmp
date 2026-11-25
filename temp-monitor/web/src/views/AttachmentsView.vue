@@ -9,8 +9,7 @@
 
     <div class="card card-pad">
       <h3 class="card-title">上传附件</h3>
-      <div v-if="msg" :class="msgOk ? 'hint-box' : 'login-error'">{{ msg }}</div>
-      <form class="inline-form" @submit.prevent="onUpload" style="margin-top:8px">
+      <form class="inline-form mt-8" @submit.prevent="onUpload">
         <div class="form-field">
           <label>业务类型</label>
           <select v-model="form.biz_type">
@@ -20,11 +19,11 @@
             <option value="other">其他</option>
           </select>
         </div>
-        <div class="form-field" style="max-width:140px">
+        <div class="form-field mw-140">
           <label>业务ID</label>
           <input v-model.number="form.biz_id" type="number" min="1" required />
         </div>
-        <div class="form-field" style="flex:1;min-width:220px">
+        <div class="form-field flex-1 mnw-220">
           <label>选择文件</label>
           <input type="file" @change="onFileChange" required />
         </div>
@@ -33,7 +32,7 @@
         </button>
       </form>
 
-      <div v-if="lastUpload" class="hint-box" style="margin-top:14px">
+      <div v-if="lastUpload" class="hint-box mt-14">
         已归档：{{ lastUpload.file_name }}（#{{ lastUpload.id }}）<br />
         SHA256：<code class="small">{{ lastUpload.file_hash }}</code>
       </div>
@@ -42,11 +41,11 @@
     <div class="card card-pad">
       <h3 class="card-title">按编号查询附件</h3>
       <div class="inline-form">
-        <div class="form-field" style="max-width:180px"><label>附件 ID</label><input v-model.number="queryId" type="number" min="1" /></div>
+        <div class="form-field mw-180"><label>附件 ID</label><input v-model.number="queryId" type="number" min="1" /></div>
         <button class="btn" @click="onVerify" :disabled="!queryId">校验哈希</button>
         <a v-if="queryId" class="btn" :href="downloadUrl">下载附件</a>
       </div>
-      <div v-if="verifyResult" :class="verifyResult.hash_matched ? 'hint-box' : 'login-error'" style="margin-top:12px">
+      <div v-if="verifyResult" class="mt-12" :class="verifyResult.hash_matched ? 'hint-box' : 'msg-error'">
         {{ verifyResult.hash_matched ? '校验通过：文件未被替换' : '校验失败：文件哈希不匹配，可能被替换' }}
       </div>
     </div>
@@ -60,12 +59,12 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { attachmentsApi } from '@/api'
+import { useToastStore } from '@/stores/toast'
 
 const form = reactive({ biz_type: 'service_settlement', biz_id: 1 as number })
 const file = ref<File | null>(null)
 const uploading = ref(false)
-const msg = ref('')
-const msgOk = ref(true)
+const toast = useToastStore()
 const lastUpload = ref<{ id: number; file_name: string; file_hash: string } | null>(null)
 const queryId = ref<number | undefined>(undefined)
 const verifyResult = ref<{ hash_matched: boolean } | null>(null)
@@ -78,16 +77,13 @@ function onFileChange(e: Event) {
 async function onUpload() {
   if (!file.value) return
   uploading.value = true
-  msg.value = ''
   try {
     const { data } = await attachmentsApi.upload(form.biz_type, form.biz_id, file.value)
     lastUpload.value = data
-    msgOk.value = true
-    msg.value = '上传成功'
     queryId.value = data.id
+    toast.success('上传成功')
   } catch (e) {
-    msgOk.value = false
-    msg.value = e instanceof Error ? e.message : '上传失败'
+    toast.error(e instanceof Error ? e.message : '上传失败')
   } finally {
     uploading.value = false
   }
@@ -100,8 +96,7 @@ async function onVerify() {
     verifyResult.value = (await attachmentsApi.verify(queryId.value)).data
   } catch (e) {
     verifyResult.value = { hash_matched: false }
-    msgOk.value = false
-    msg.value = e instanceof Error ? e.message : '校验失败'
+    toast.error(e instanceof Error ? e.message : '校验失败')
   }
 }
 </script>

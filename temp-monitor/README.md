@@ -30,7 +30,9 @@ npm run dev                      # http://localhost:5173，/api 代理到 8000
 npm run build                    # 构建到 web/dist/，由后端托管
 ```
 
-登录页演示账号见下方表格；登录后侧边栏即为业务办理入口。JWT 保存在浏览器 localStorage，请求由 Axios 拦截器自动注入 `Bearer` 头，401 时自动跳回登录页。
+登录后侧边栏即为业务办理入口。JWT 保存在浏览器 localStorage，请求由 Axios 拦截器自动注入 `Bearer` 头，401 时自动跳回登录页。
+
+> **演示账号**默认不在登录页展示。仅本地演示需要时，在 `web/` 下复制 `.env.example` 为 `.env`，将 `VITE_SHOW_DEMO_ACCOUNTS=true`，再执行 `npm run build` 才会生效。正式交付给甲方时保持默认（隐藏），避免泄露默认密码。初始账号由服务端种子脚本创建（见下方表格），首次部署后建议改密。
 
 ## 快速开始（虚拟环境）
 

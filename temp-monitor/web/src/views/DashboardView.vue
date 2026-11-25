@@ -30,34 +30,38 @@
       </div>
     </div>
 
-    <div class="card card-pad" style="margin-top:18px">
+    <div class="card card-pad mt-18">
       <h3 class="card-title">业务办理入口</h3>
       <div class="stat-grid">
-        <RouterLink to="/readings" class="stat-card" style="cursor:pointer">
+        <RouterLink to="/readings" class="stat-card cursor-pointer">
           <div class="label">① 测温录入</div>
-          <div class="value" style="font-size:16px">导入本月测温数据 →</div>
+          <div class="value fs-16">导入本月测温数据 →</div>
           <div class="foot">单条录入 / Excel / CSV 批量导入</div>
         </RouterLink>
-        <RouterLink to="/assessments" class="stat-card" style="cursor:pointer">
+        <RouterLink to="/assessments" class="stat-card cursor-pointer">
           <div class="label">② 月度考核</div>
-          <div class="value" style="font-size:16px">生成任务并汇总核算 →</div>
+          <div class="value fs-16">生成任务并汇总核算 →</div>
           <div class="foot">固定每月 3 次共 48 条明细</div>
         </RouterLink>
-        <RouterLink to="/settlements" class="stat-card" style="cursor:pointer">
+        <RouterLink to="/settlements" class="stat-card cursor-pointer">
           <div class="label">③ 结算管理</div>
-          <div class="value" style="font-size:16px">生成结算单并流转 →</div>
+          <div class="value fs-16">生成结算单并流转 →</div>
           <div class="foot">服务费 / 电费结算与锁定</div>
         </RouterLink>
-        <RouterLink to="/reports" class="stat-card" style="cursor:pointer">
+        <RouterLink to="/reports" class="stat-card cursor-pointer">
           <div class="label">④ 历史报表</div>
-          <div class="value" style="font-size:16px">查询档案与导出 →</div>
+          <div class="value fs-16">查询档案与导出 →</div>
           <div class="foot">考核 / 结算 / 审计日志</div>
         </RouterLink>
       </div>
     </div>
 
+    <div class="mt-18" v-if="stats && stats.months.length">
+      <TrendCharts :months="stats.months" />
+    </div>
+
     <div class="card card-pad" v-if="stats && stats.months.length">
-      <h3 class="card-title">达标率与扣费概览</h3>
+      <h3 class="card-title">达标率与扣费明细</h3>
       <div class="table-wrap">
         <table class="tbl">
           <thead><tr><th>月份</th><th>达标率</th><th class="num">达标次数</th><th class="num">扣费金额</th><th class="num">应付金额</th></tr></thead>
@@ -79,6 +83,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
+import TrendCharts from '@/components/TrendCharts.vue'
 import { reportsApi, pointsApi, settlementsApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 

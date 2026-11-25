@@ -83,7 +83,7 @@
 
     <div class="card card-pad" v-if="auth.isAdmin">
       <h3 class="card-title">审计日志（写操作留痕）</h3>
-      <div class="inline-form" style="margin-bottom:12px">
+      <div class="inline-form mb-12">
         <div class="form-field"><label>按操作人筛选</label><input v-model="operator" placeholder="如 admin" @keyup.enter="loadAudit" /></div>
         <button class="btn" @click="loadAudit">查询</button>
       </div>

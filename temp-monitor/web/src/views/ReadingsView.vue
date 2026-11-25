@@ -11,7 +11,7 @@
     <div class="card card-pad">
       <h3 class="card-title">选择考核任务</h3>
       <div class="inline-form">
-        <div class="form-field" style="min-width:260px">
+        <div class="form-field mnw-260">
           <label>月度考核任务</label>
           <select v-model="selectedTaskId" @change="onTaskChange">
             <option :value="undefined">（不关联任务，直接录入）</option>
@@ -26,7 +26,6 @@
 
     <div class="card card-pad">
       <h3 class="card-title">单条录入</h3>
-      <div v-if="msg" :class="msgOk ? 'hint-box' : 'login-error'">{{ msg }}</div>
       <form class="inline-form" @submit.prevent="onSingle">
         <div class="form-field">
           <label>测点编号</label>
@@ -38,15 +37,15 @@
           <label>测温时间</label>
           <input v-model="single.measure_time" type="datetime-local" required />
         </div>
-        <div class="form-field" style="max-width:130px">
+        <div class="form-field mw-130">
           <label>第几次</label>
           <select v-model.number="single.measure_seq"><option :value="1">第1次</option><option :value="2">第2次</option><option :value="3">第3次</option></select>
         </div>
-        <div class="form-field" style="max-width:140px">
+        <div class="form-field mw-140">
           <label>温度值（空间）</label>
           <input v-model="single.temp_value" placeholder="如 19.5" />
         </div>
-        <div class="form-field" style="max-width:130px">
+        <div class="form-field mw-130">
           <label>符合性（供回水）</label>
           <select v-model="single.compliance"><option value="">—</option><option value="符合">符合</option><option value="异常">异常</option></select>
         </div>
@@ -59,12 +58,12 @@
       <h3 class="card-title">批量导入</h3>
       <div v-if="importResult" class="hint-box">
         导入成功 {{ importResult.imported }} 条，失败 {{ importResult.failed }} 条（{{ importResult.season === 'heating' ? '供热季' : '供冷季' }}）。
-        <div v-if="importResult.errors?.length" class="small" style="margin-top:6px">
+        <div v-if="importResult.errors?.length" class="small mt-6">
           前若干错误：{{ importResult.errors.slice(0, 5).join('；') }}
         </div>
       </div>
-      <div class="inline-form" style="margin-top:6px">
-        <div class="form-field" style="min-width:260px">
+      <div class="inline-form mt-6">
+        <div class="form-field mnw-260">
           <label>选择文件（.xlsx / .csv）</label>
           <input ref="fileInput" type="file" accept=".xlsx,.csv" @change="onFileChange" />
         </div>
@@ -109,6 +108,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { pointsApi, readingsApi, assessmentsApi } from '@/api'
+import { useToastStore } from '@/stores/toast'
 
 interface Point { id: number; point_no: string; floor: string }
 interface Task { id: number; month: string; season: string; status: string; measure_dates: string[]; qualified_count: number; total_count: number }
@@ -121,8 +121,7 @@ const selectedTaskId = ref<number | undefined>(undefined)
 const loading = ref(true)
 const submitting = ref(false)
 const importing = ref(false)
-const msg = ref('')
-const msgOk = ref(false)
+const toast = useToastStore()
 const importResult = ref<{ imported: number; failed: number; errors: string[]; season: string } | null>(null)
 const importFile = ref<File | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -160,7 +159,6 @@ async function onTaskChange() {
 }
 
 async function onSingle() {
-  msg.value = ''
   submitting.value = true
   try {
     let time = single.measure_time
@@ -174,12 +172,10 @@ async function onSingle() {
       assess_id: selectedTaskId.value ?? null,
     }
     await readingsApi.create(payload)
-    msgOk.value = true
-    msg.value = '录入成功'
+    toast.success('录入成功')
     await loadReadings()
   } catch (e) {
-    msgOk.value = false
-    msg.value = e instanceof Error ? e.message : '录入失败'
+    toast.error(e instanceof Error ? e.message : '录入失败')
   } finally {
     submitting.value = false
   }
@@ -197,12 +193,11 @@ async function onImport() {
   try {
     const { data } = await readingsApi.import(selectedTaskId.value, importFile.value)
     importResult.value = data
-    msgOk.value = data.failed === 0
-    msg.value = data.failed === 0 ? '导入完成' : '导入存在部分失败，请查看明细'
+    if (data.failed === 0) toast.success(`导入完成，共 ${data.imported} 条`)
+    else toast.error(`导入存在 ${data.failed} 条失败，请查看明细`)
     await loadReadings()
   } catch (e) {
-    msgOk.value = false
-    msg.value = e instanceof Error ? e.message : '导入失败'
+    toast.error(e instanceof Error ? e.message : '导入失败')
   } finally {
     importing.value = false
     if (fileInput.value) fileInput.value.value = ''

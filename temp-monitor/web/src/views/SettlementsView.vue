@@ -14,20 +14,20 @@
         <button class="tab" :class="{ active: calcTab === 'power' }" @click="calcTab = 'power'">电费试算</button>
       </div>
 
-      <div v-if="calcTab === 'service'" class="inline-form" style="margin-top:14px">
+      <div v-if="calcTab === 'service'" class="inline-form mt-14">
         <div class="form-field"><label>达标次数（0–48）</label><input v-model.number="svcCalc.qualified_count" type="number" min="0" max="48" /></div>
         <div class="form-field"><label>其他扣减（元）</label><input v-model="svcCalc.other_deduct_amount" placeholder="0" /></div>
         <button class="btn primary" @click="onCalcService">试算</button>
       </div>
-      <div v-else class="inline-form" style="margin-top:14px">
+      <div v-else class="inline-form mt-14">
         <div class="form-field"><label>甲方电价（元/kWh）</label><input v-model="powCalc.party_a_price" placeholder="如 0.8" /></div>
         <div class="form-field"><label>起码</label><input v-model="powCalc.start_reading" placeholder="如 1000" /></div>
         <div class="form-field"><label>止码</label><input v-model="powCalc.end_reading" placeholder="如 1500" /></div>
         <div class="form-field"><label>倍率</label><input v-model="powCalc.multiplier" placeholder="1" /></div>
         <button class="btn primary" @click="onCalcPower">试算</button>
       </div>
-      <div v-if="calcError" class="login-error">{{ calcError }}</div>
-      <div v-if="calcResult" class="hint-box" style="margin-top:14px">
+      <div v-if="calcError" class="msg-error">{{ calcError }}</div>
+      <div v-if="calcResult" class="hint-box mt-14">
         <div v-for="(v, k) in calcResult" :key="k"><b>{{ calcLabels[k] || k }}：</b>{{ v }}</div>
       </div>
     </div>
@@ -38,12 +38,11 @@
         <div class="inline-form">
           <div class="form-field"><label>结算月份</label><input v-model="serviceForm.month" type="month" /></div>
           <div class="form-field"><label>其他扣减（元）</label><input v-model="serviceForm.other_deduct_amount" placeholder="0" /></div>
-          <div class="form-field" style="flex:1"><label>扣减说明</label><input v-model="serviceForm.other_deduct_note" placeholder="如：合同其他违约扣减" /></div>
+          <div class="form-field flex-1"><label>扣减说明</label><input v-model="serviceForm.other_deduct_note" placeholder="如：合同其他违约扣减" /></div>
           <button class="btn primary" @click="onGenService" :disabled="generating">生成结算单</button>
         </div>
       </div>
-      <div v-if="opMsg" :class="opOk ? 'hint-box' : 'login-error'" style="margin-top:12px">{{ opMsg }}</div>
-      <div class="table-wrap" style="margin-top:14px">
+      <div class="table-wrap mt-14">
         <table class="tbl">
           <thead><tr><th>月份</th><th class="num">达标率</th><th class="num">扣费率</th><th class="num">应付金额</th><th>状态</th><th>签字件</th><th>操作</th></tr></thead>
           <tbody>
@@ -81,7 +80,7 @@
           <button class="btn primary" @click="onGenPower" :disabled="generating">生成结算单</button>
         </div>
       </div>
-      <div class="table-wrap" style="margin-top:14px">
+      <div class="table-wrap mt-14">
         <table class="tbl">
           <thead><tr><th>月份</th><th class="num">用电量</th><th class="num">乙方电价</th><th class="num">应付金额</th><th>账单号</th><th>状态</th><th>操作</th></tr></thead>
           <tbody>
@@ -112,6 +111,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { calculationApi, settlementsApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { useToastStore } from '@/stores/toast'
 
 interface Settle { id: number; month: string; status: string; payable_amount: string; sign_file_id: number | null; [k: string]: unknown }
 const auth = useAuthStore()
@@ -130,8 +130,7 @@ const calcLabels: Record<string, string> = {
 const serviceList = ref<Settle[]>([])
 const powerList = ref<Settle[]>([])
 const generating = ref(false)
-const opMsg = ref('')
-const opOk = ref(true)
+const toast = useToastStore()
 const now = new Date()
 const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
 const serviceForm = reactive({ month: defaultMonth, other_deduct_amount: '0', other_deduct_note: '' })
@@ -169,15 +168,12 @@ async function load() {
 
 async function onGenService() {
   generating.value = true
-  opMsg.value = ''
   try {
     await settlementsApi.genService({ ...serviceForm })
-    opOk.value = true
-    opMsg.value = '服务费结算单已生成'
+    toast.success('服务费结算单已生成')
     await load()
   } catch (e) {
-    opOk.value = false
-    opMsg.value = e instanceof Error ? e.message : '生成失败'
+    toast.error(e instanceof Error ? e.message : '生成失败')
   } finally {
     generating.value = false
   }
@@ -185,32 +181,26 @@ async function onGenService() {
 
 async function onGenPower() {
   generating.value = true
-  opMsg.value = ''
   try {
     await settlementsApi.genPower({ ...powerForm })
-    opOk.value = true
-    opMsg.value = '电费结算单已生成'
+    toast.success('电费结算单已生成')
     await load()
   } catch (e) {
-    opOk.value = false
-    opMsg.value = e instanceof Error ? e.message : '生成失败'
+    toast.error(e instanceof Error ? e.message : '生成失败')
   } finally {
     generating.value = false
   }
 }
 
 async function onTransition(kind: 'service' | 'power', s: Settle, action: string) {
-  opMsg.value = ''
   try {
     const api = kind === 'service' ? settlementsApi.transitionService : settlementsApi.transitionPower
     const { data } = await api(s.id, { action })
     Object.assign(s, data)
-    opOk.value = true
-    opMsg.value = `操作成功，当前状态：${data.status}`
+    toast.success(`操作成功，当前状态：${data.status}`)
     await load()
   } catch (e) {
-    opOk.value = false
-    opMsg.value = e instanceof Error ? e.message : '操作失败'
+    toast.error(e instanceof Error ? e.message : '操作失败')
   }
 }
 
