@@ -201,6 +201,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 table.tbl th, table.tbl td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--line); }
 table.tbl th { color: var(--ink-2); font-weight: 600; background: #f8fafc; white-space: nowrap; }
 table.tbl tbody tr:hover { background: #f8fafc; }
+table.tbl tbody tr.row-active { background: #eff6ff; }
+table.tbl tbody tr.row-active td { color: #1e3a8a; }
 table.tbl td.num { font-variant-numeric: tabular-nums; text-align: right; }
 .table-wrap { overflow-x: auto; }
 

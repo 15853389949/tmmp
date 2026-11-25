@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.calculator import judge_qualified
@@ -20,13 +20,43 @@ from app.core.rules import (
     Season,
     TOTAL_POINTS,
 )
-from app.models import Assessment, AssessmentItem, Point, Reading
+from app.models import (
+    Assessment,
+    AssessmentItem,
+    Point,
+    PowerSettlement,
+    Reading,
+    ServiceSettlement,
+)
 
 
 def _season_for_month(month: str) -> str:
     """供冷季 4-10 月，供热季 11-3 月（样表口径，可配置化）。"""
     m = int(month.split("-")[1])
     return Season.COOLING.value if 4 <= m <= 10 else Season.HEATING.value
+
+
+def _judge_values(
+    db: Session,
+    point_no: str,
+    measure_time: datetime,
+    season: str,
+    temp_value: Decimal | None,
+    compliance: str | None,
+) -> tuple[Point, bool | None, bool]:
+    """公共判定：定位测点并按营业时段/温度口径判定达标。"""
+    point = db.scalar(select(Point).where(Point.point_no == point_no, Point.is_deleted.is_(False)))
+    if point is None:
+        raise ValueError(f"测点 {point_no} 不存在")
+    qualified = judge_qualified(
+        point_type=PointType(point.point_type),
+        season=Season(season),
+        measure_time=measure_time.time(),
+        temp_value=temp_value,
+        compliance=compliance,
+    )
+    in_business = qualified or _in_business(measure_time, season)
+    return point, (qualified if in_business else None), in_business
 
 
 def month_bounds(month: str) -> tuple[date, date]:
@@ -93,19 +123,9 @@ def record_reading(
     extra: dict | None = None,
 ) -> Reading:
     """录入一条测温记录并即时判定达标（仅营业时段内参与判定）。"""
-    point = db.scalar(select(Point).where(Point.point_no == point_no, Point.is_deleted.is_(False)))
-    if point is None:
-        raise ValueError(f"测点 {point_no} 不存在")
-
-    qualified = judge_qualified(
-        point_type=PointType(point.point_type),
-        season=Season(season),
-        measure_time=measure_time.time(),
-        temp_value=temp_value,
-        compliance=compliance,
+    point, qualified, in_business = _judge_values(
+        db, point_no, measure_time, season, temp_value, compliance
     )
-    in_business = qualified or _in_business(measure_time, season)
-
     reading = Reading(
         point_id=point.id,
         assess_id=assess_id,
@@ -113,12 +133,42 @@ def record_reading(
         measure_seq=measure_seq,
         temp_value=temp_value,
         compliance=compliance,
-        is_qualified=qualified if in_business else None,
+        is_qualified=qualified,
         in_business_hour=in_business,
         season=season,
         extra=extra,
     )
     db.add(reading)
+    db.commit()
+    db.refresh(reading)
+    return reading
+
+
+def update_reading(
+    db: Session,
+    reading: Reading,
+    *,
+    point_no: str,
+    measure_time: datetime,
+    measure_seq: int,
+    season: str,
+    temp_value: Decimal | None = None,
+    compliance: str | None = None,
+    assess_id: int | None = None,
+) -> Reading:
+    """修改已有测温记录并重算达标判定（原记录 ID 不变，历史关联保持有效）。"""
+    point, qualified, in_business = _judge_values(
+        db, point_no, measure_time, season, temp_value, compliance
+    )
+    reading.point_id = point.id
+    reading.measure_time = measure_time
+    reading.measure_seq = measure_seq
+    reading.temp_value = temp_value
+    reading.compliance = compliance
+    reading.is_qualified = qualified
+    reading.in_business_hour = in_business
+    reading.season = season
+    reading.assess_id = assess_id
     db.commit()
     db.refresh(reading)
     return reading
@@ -166,3 +216,62 @@ def summarize_assessment(db: Session, assess_id: int) -> Assessment:
     db.commit()
     db.refresh(task)
     return task
+
+
+def update_month_task(db: Session, task: Assessment, month: str, measure_dates: list[str]) -> Assessment:
+    """修改月度任务（月份/三次测温日期），同步供能季与关联测温记录季节。"""
+    if len(measure_dates) != MEASURE_TIMES_PER_MONTH:
+        raise ValueError(f"每月测温次数固定 {MEASURE_TIMES_PER_MONTH} 次")
+    dates = [date.fromisoformat(d).isoformat() for d in measure_dates]
+
+    duplicate = db.scalar(
+        select(Assessment).where(
+            Assessment.month == month,
+            Assessment.id != task.id,
+            Assessment.is_deleted.is_(False),
+        )
+    )
+    if duplicate:
+        raise ValueError(f"月份 {month} 已存在考核任务")
+
+    task.month = month
+    task.season = _season_for_month(month)
+    task.measure_dates = dates
+    for reading in db.scalars(
+        select(Reading).where(Reading.assess_id == task.id, Reading.is_deleted.is_(False))
+    ).all():
+        reading.season = task.season
+        # 供能季变化后原达标判定失效，交由用户重新汇总核算
+        reading.is_qualified = None
+    db.commit()
+    db.refresh(task)
+    return task
+
+
+def delete_month_task(db: Session, task: Assessment) -> None:
+    """逻辑删除任务：任务与48条明细置删除标记，关联测温记录解绑但保留数据。
+
+    已锁定或已生成结算单的任务不允许删除，避免结算档案出现悬空引用。
+    """
+    if task.status == "已锁定":
+        raise ValueError("已锁定任务不可删除")
+    for model in (ServiceSettlement, PowerSettlement):
+        conditions = [model.month == task.month]
+        assess_id_col = getattr(model, "assess_id", None)
+        if assess_id_col is not None:
+            conditions.append(assess_id_col == task.id)
+        if db.scalar(select(model).where(or_(*conditions))):
+            raise ValueError("该任务已生成结算单，不可删除")
+
+    task.is_deleted = True
+    items = db.scalars(
+        select(AssessmentItem).where(
+            AssessmentItem.assess_id == task.id, AssessmentItem.is_deleted.is_(False)
+        )
+    ).all()
+    for item in items:
+        item.is_deleted = True
+    for reading in db.scalars(
+        select(Reading).where(Reading.assess_id == task.id, Reading.is_deleted.is_(False))
+    ).all():
+        reading.assess_id = None

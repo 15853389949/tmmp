@@ -35,6 +35,32 @@
       <p class="muted small">固定生成 16 测点 × 3 次 = 48 条明细；供冷季 4–10 月，供热季其余月份。</p>
     </div>
 
+    <div class="card card-pad" v-if="editingTask">
+      <h3 class="card-title">编辑考核任务 · {{ editingTask.month }}</h3>
+      <div v-if="editError" class="msg-error">{{ editError }}</div>
+      <form class="inline-form" @submit.prevent="onSave">
+        <div class="form-field">
+          <label>考核月份</label>
+          <input v-model="editForm.month" type="month" required />
+        </div>
+        <div class="form-field">
+          <label>第 1 次测温日期</label>
+          <input v-model="editForm.dates[0]" type="date" required />
+        </div>
+        <div class="form-field">
+          <label>第 2 次测温日期</label>
+          <input v-model="editForm.dates[1]" type="date" required />
+        </div>
+        <div class="form-field">
+          <label>第 3 次测温日期</label>
+          <input v-model="editForm.dates[2]" type="date" required />
+        </div>
+        <button class="btn primary" type="submit" :disabled="saving">{{ saving ? '保存中…' : '保存' }}</button>
+        <button class="btn" type="button" @click="editingTask = null">取消</button>
+      </form>
+      <p class="muted small">修改供能季（跨 4/10 月）后，原有达标判定会失效，请重新执行"汇总核算"。</p>
+    </div>
+
     <div class="card card-pad">
       <h3 class="card-title">考核任务列表</h3>
       <div v-if="loading" class="loading">加载中…</div>
@@ -56,6 +82,12 @@
                   <button class="btn sm primary" @click="onSummarize(t)" :disabled="summarizingId === t.id">
                     {{ summarizingId === t.id ? '核算中…' : '汇总核算' }}
                   </button>
+                  <template v-if="auth.isAdmin">
+                    <button class="btn sm" @click="onEdit(t)">编辑</button>
+                    <button class="btn sm danger" @click="onDelete(t)" :disabled="deletingId === t.id">
+                      {{ deletingId === t.id ? '删除中…' : '删除' }}
+                    </button>
+                  </template>
                 </div>
               </td>
             </tr>
@@ -109,6 +141,11 @@ const creating = ref(false)
 const showCreate = ref(false)
 const createError = ref('')
 const summarizingId = ref<number | null>(null)
+const deletingId = ref<number | null>(null)
+const editingTask = ref<Task | null>(null)
+const saving = ref(false)
+const editError = ref('')
+const editForm = reactive({ month: '', dates: ['', '', ''] as string[] })
 const toast = useToastStore()
 
 const now = new Date()
@@ -145,6 +182,53 @@ async function onCreate() {
     createError.value = e instanceof Error ? e.message : '生成失败'
   } finally {
     creating.value = false
+  }
+}
+
+function onEdit(t: Task) {
+  showCreate.value = false
+  editError.value = ''
+  editingTask.value = t
+  editForm.month = t.month
+  editForm.dates = Array.isArray(t.measure_dates) ? [...t.measure_dates] : ['', '', '']
+}
+
+async function onSave() {
+  if (!editingTask.value) return
+  saving.value = true
+  editError.value = ''
+  try {
+    const { data } = await assessmentsApi.updateTask(editingTask.value.id, {
+      month: editForm.month,
+      measure_dates: editForm.dates,
+    })
+    if (detailTask.value?.id === editingTask.value.id) detailTask.value = data
+    editingTask.value = null
+    toast.success('任务已保存')
+    await load()
+  } catch (e) {
+    editError.value = e instanceof Error ? e.message : '保存失败'
+  } finally {
+    saving.value = false
+  }
+}
+
+async function onDelete(t: Task) {
+  if (!window.confirm(`确定删除 ${t.month} 考核任务吗？关联测温记录会保留但解除任务绑定。`)) return
+  deletingId.value = t.id
+  try {
+    await assessmentsApi.removeTask(t.id)
+    if (detailTask.value?.id === t.id) {
+      detailTask.value = null
+      items.value = []
+    }
+    if (editingTask.value?.id === t.id) editingTask.value = null
+    toast.success('任务已删除')
+    await load()
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '删除失败')
+  } finally {
+    deletingId.value = null
   }
 }
 

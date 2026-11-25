@@ -26,7 +26,7 @@
     </div>
 
     <div class="card card-pad">
-      <h3 class="card-title">单条录入</h3>
+      <h3 class="card-title">{{ editingId ? '修改测温记录' : '单条录入' }}</h3>
       <form class="inline-form" @submit.prevent="onSingle">
         <div class="form-field">
           <label>测点编号</label>
@@ -50,9 +50,12 @@
           <label>符合性（供回水）</label>
           <select v-model="single.compliance"><option value="">—</option><option value="符合">符合</option><option value="异常">异常</option></select>
         </div>
-        <button class="btn primary" type="submit" :disabled="submitting">录入</button>
+        <button class="btn primary" type="submit" :disabled="submitting">
+          {{ submitting ? (editingId ? '保存中…' : '录入中…') : (editingId ? '保存修改' : '录入') }}
+        </button>
+        <button v-if="editingId" class="btn" type="button" @click="cancelEdit">取消修改</button>
       </form>
-      <p class="muted small">提示：空间测点填温度值，供回水测点（G01/G02）填符合性。</p>
+      <p class="muted small">提示：空间测点填温度值，供回水测点（G01/G02）填符合性。修改记录会重新判定达标。</p>
     </div>
 
     <div class="card card-pad">
@@ -81,10 +84,10 @@
       <div v-else class="table-wrap">
         <table class="tbl">
           <thead>
-            <tr><th>测点</th><th>测温时间</th><th>次序</th><th class="num">温度</th><th>符合性</th><th>达标</th><th>营业时段</th></tr>
+            <tr><th>测点</th><th>测温时间</th><th>次序</th><th class="num">温度</th><th>符合性</th><th>达标</th><th>营业时段</th><th>操作</th></tr>
           </thead>
           <tbody>
-            <tr v-for="r in filteredReadings.slice(0, 200)" :key="r.id">
+            <tr v-for="r in filteredReadings.slice(0, 200)" :key="r.id" :class="{ 'row-active': editingId === r.id }">
               <td><b>{{ r.point_no }}</b></td>
               <td>{{ formatTime(r.measure_time) }}</td>
               <td>第{{ r.measure_seq }}次</td>
@@ -96,6 +99,14 @@
                 <span v-else class="tag gray">—</span>
               </td>
               <td><span class="tag" :class="r.in_business_hour ? 'info' : 'gray'">{{ r.in_business_hour ? '是' : '否' }}</span></td>
+              <td>
+                <div class="btn-row">
+                  <button class="btn sm" @click="onEditReading(r)">修改</button>
+                  <button class="btn sm danger" @click="onDeleteReading(r)" :disabled="deletingId === r.id">
+                    {{ deletingId === r.id ? '删除中…' : '删除' }}
+                  </button>
+                </div>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -122,6 +133,8 @@ const selectedTaskId = ref<number | undefined>(undefined)
 const loading = ref(true)
 const submitting = ref(false)
 const importing = ref(false)
+const editingId = ref<number | null>(null)
+const deletingId = ref<number | null>(null)
 const toast = useToastStore()
 const importResult = ref<{ imported: number; failed: number; errors: string[]; season: string } | null>(null)
 const importFile = ref<File | null>(null)
@@ -155,6 +168,7 @@ async function loadReadings() {
 
 async function onTaskChange() {
   importResult.value = null
+  if (editingId.value) cancelEdit()
   await loadReadings()
 }
 
@@ -171,13 +185,53 @@ async function onSingle() {
       compliance: single.compliance || null,
       assess_id: selectedTaskId.value ?? null,
     }
-    await readingsApi.create(payload)
-    toast.success('录入成功')
+    if (editingId.value) {
+      await readingsApi.update(editingId.value, payload)
+      toast.success('修改已保存')
+      editingId.value = null
+    } else {
+      await readingsApi.create(payload)
+      toast.success('录入成功')
+    }
     await loadReadings()
   } catch (e) {
-    toast.error(e instanceof Error ? e.message : '录入失败')
+    toast.error(e instanceof Error ? e.message : (editingId.value ? '保存失败' : '录入失败'))
   } finally {
     submitting.value = false
+  }
+}
+
+function onEditReading(r: Reading) {
+  editingId.value = r.id
+  single.point_no = r.point_no
+  single.measure_time = formatTime(r.measure_time)
+  single.measure_seq = r.measure_seq || 1
+  single.temp_value = r.temp_value ?? ''
+  single.compliance = r.compliance ?? ''
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+function cancelEdit() {
+  editingId.value = null
+  single.point_no = points.value[0]?.point_no ?? ''
+  single.measure_time = ''
+  single.measure_seq = 1
+  single.temp_value = ''
+  single.compliance = ''
+}
+
+async function onDeleteReading(r: Reading) {
+  if (!window.confirm(`确定删除 ${r.point_no} 在 ${formatTime(r.measure_time)} 的测温记录吗？`)) return
+  deletingId.value = r.id
+  try {
+    await readingsApi.remove(r.id)
+    if (editingId.value === r.id) cancelEdit()
+    toast.success('测温记录已删除')
+    await loadReadings()
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '删除失败')
+  } finally {
+    deletingId.value = null
   }
 }
 

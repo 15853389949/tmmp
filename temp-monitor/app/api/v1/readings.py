@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -19,7 +19,8 @@ from app.api.deps import CurrentUser, require_admin, require_any_member
 from app.database import get_db
 from app.models import Assessment, Point, Reading
 from app.schemas import BatchReadingIn, ReadingIn, ReadingOut
-from app.services.assessment import record_reading
+from app.services.assessment import record_reading, update_reading
+from app.services.audit import log_action
 from app.services.importer import coerce_time, parse_rows
 
 router = APIRouter()
@@ -28,7 +29,7 @@ router = APIRouter()
 def _season_of(db: Session, assess_id: int | None, measure_time: datetime) -> str:
     if assess_id:
         task = db.get(Assessment, assess_id)
-        if task is None:
+        if task is None or task.is_deleted:
             raise ValueError("考核任务不存在")
         return task.season
     return "cooling" if 4 <= measure_time.month <= 10 else "heating"
@@ -87,6 +88,60 @@ def list_readings(assess_id: int | None = None, db: Session = Depends(get_db)):
     for r in rows:
         r.point_no = point_nos.get(r.point_id, "")
     return rows
+
+
+@router.put("/{reading_id}", response_model=ReadingOut, summary="修改测温记录并重新判定")
+def modify_reading(
+    reading_id: int,
+    payload: ReadingIn,
+    db: Session = Depends(get_db),
+    current: CurrentUser = Depends(require_any_member),
+):
+    reading = db.get(Reading, reading_id)
+    if reading is None or reading.is_deleted:
+        raise HTTPException(status_code=404, detail="测温记录不存在")
+    try:
+        season = _season_of(db, payload.assess_id, payload.measure_time)
+        updated = update_reading(
+            db,
+            reading,
+            point_no=payload.point_no,
+            measure_time=payload.measure_time,
+            measure_seq=payload.measure_seq,
+            season=season,
+            temp_value=Decimal(payload.temp_value) if payload.temp_value else None,
+            compliance=payload.compliance,
+            assess_id=payload.assess_id,
+        )
+    except (ValueError, AttributeError, InvalidOperation) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    updated.updated_by = current.username
+    log_action(
+        db, operator=current.username, object_type="reading", object_id=reading_id,
+        action="edit", commit=False,
+        detail={"point_no": payload.point_no, "measure_time": payload.measure_time.isoformat()},
+    )
+    db.commit()
+    return updated
+
+
+@router.delete("/{reading_id}", status_code=204, summary="删除测温记录")
+def remove_reading(
+    reading_id: int,
+    db: Session = Depends(get_db),
+    current: CurrentUser = Depends(require_any_member),
+):
+    reading = db.get(Reading, reading_id)
+    if reading is None or reading.is_deleted:
+        raise HTTPException(status_code=404, detail="测温记录不存在")
+    reading.is_deleted = True
+    reading.updated_by = current.username
+    log_action(
+        db, operator=current.username, object_type="reading", object_id=reading_id,
+        action="delete", commit=False,
+    )
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.post("/import", summary="批量导入测温（Excel .xlsx 或 CSV，自动识别）")

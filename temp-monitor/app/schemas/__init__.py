@@ -39,6 +39,10 @@ class TaskCreateIn(BaseModel):
     measure_dates: list[str] = Field(description="3 次测温日期 YYYY-MM-DD（固定 3 次）")
 
 
+class TaskUpdateIn(TaskCreateIn):
+    """月度任务编辑请求：月份与三次测温日期。"""
+
+
 class TaskOut(BaseModel):
     id: int
     month: str

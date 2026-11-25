@@ -23,7 +23,11 @@ router = APIRouter()
 
 @router.get("/assessments", summary="历史考核档案")
 def history_assessments(db: Session = Depends(get_db), _: CurrentUser = Depends(require_any_member)):
-    rows = db.scalars(select(Assessment).order_by(Assessment.month.desc())).all()
+    rows = db.scalars(
+        select(Assessment)
+        .where(Assessment.is_deleted.is_(False))
+        .order_by(Assessment.month.desc())
+    ).all()
     return [
         {
             "month": r.month, "season": r.season,
@@ -95,7 +99,11 @@ def audit_logs(
 
 @router.get("/summary", summary="达标率与扣费统计")
 def statistics(db: Session = Depends(get_db), _: CurrentUser = Depends(require_any_member)):
-    tasks = db.scalars(select(Assessment).order_by(Assessment.month)).all()
+    tasks = db.scalars(
+        select(Assessment)
+        .where(Assessment.is_deleted.is_(False))
+        .order_by(Assessment.month)
+    ).all()
     result = []
     for t in tasks:
         s = db.scalar(select(ServiceSettlement).where(ServiceSettlement.month == t.month))
@@ -111,7 +119,11 @@ def statistics(db: Session = Depends(get_db), _: CurrentUser = Depends(require_a
 
 @router.get("/export/assessments.csv", summary="导出考核档案 CSV")
 def export_assessments_csv(db: Session = Depends(get_db), _: CurrentUser = Depends(require_any_member)):
-    rows = db.scalars(select(Assessment).order_by(Assessment.month)).all()
+    rows = db.scalars(
+        select(Assessment)
+        .where(Assessment.is_deleted.is_(False))
+        .order_by(Assessment.month)
+    ).all()
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(["月份", "供能季", "达标次数", "总次数", "达标率", "状态", "测温日期"])

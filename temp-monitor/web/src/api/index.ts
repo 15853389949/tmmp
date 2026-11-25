@@ -26,6 +26,8 @@ export const readingsApi = {
   list: (assessId?: number) =>
     http.get('/readings', { params: assessId ? { assess_id: assessId } : {} }),
   create: (payload: Record<string, unknown>) => http.post('/readings', payload),
+  update: (id: number, payload: Record<string, unknown>) => http.put(`/readings/${id}`, payload),
+  remove: (id: number) => http.delete(`/readings/${id}`),
   batch: (payload: { assess_id: number; readings: Record<string, unknown>[] }) =>
     http.post('/readings/batch', payload),
   import: (assessId: number, file: File) => {
@@ -42,6 +44,9 @@ export const assessmentsApi = {
   listTasks: () => http.get('/assessments/tasks'),
   createTask: (payload: { month: string; measure_dates: string[] }) =>
     http.post('/assessments/tasks', payload),
+  updateTask: (id: number, payload: { month: string; measure_dates: string[] }) =>
+    http.put(`/assessments/tasks/${id}`, payload),
+  removeTask: (id: number) => http.delete(`/assessments/tasks/${id}`),
   getTask: (id: number) => http.get(`/assessments/tasks/${id}`),
   items: (id: number) => http.get(`/assessments/tasks/${id}/items`),
   summarize: (id: number) => http.post(`/assessments/tasks/${id}/summarize`),

@@ -32,7 +32,11 @@ def create_service_settlement(
     created_by: str = "system",
 ) -> ServiceSettlement:
     """按当月考核达标率生成服务费结算单。"""
-    task = db.scalar(select(Assessment).where(Assessment.month == month))
+    task = db.scalar(
+        select(Assessment).where(
+            Assessment.month == month, Assessment.is_deleted.is_(False)
+        )
+    )
     if task is None:
         raise ValueError(f"{month} 考核任务不存在")
     if task.status == "进行中":
