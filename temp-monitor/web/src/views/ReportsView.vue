@@ -109,6 +109,7 @@
 import { onMounted, ref } from 'vue'
 import { reportsApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { rateTag, formatTime } from '@/utils/format'
 
 interface AssessmentRow {
   month: string; season: string; qualified_count: number; total_count: number
@@ -127,11 +128,6 @@ const pointVersions = ref<PointVersion[]>([])
 const auditLogs = ref<AuditLog[]>([])
 const operator = ref('')
 
-function rateTag(rate: string) {
-  const n = Number(rate)
-  return n >= 95 ? 'ok' : n >= 85 ? 'warn' : 'bad'
-}
-function formatTime(t: string) { return t ? t.replace('T', ' ').slice(0, 19) : '' }
 function detailText(d: unknown) { return typeof d === 'string' ? d : JSON.stringify(d) }
 
 async function loadAudit() {

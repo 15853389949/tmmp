@@ -86,19 +86,13 @@ import { RouterLink } from 'vue-router'
 import TrendCharts from '@/components/TrendCharts.vue'
 import { reportsApi, pointsApi, settlementsApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { rateTag } from '@/utils/format'
 
 const auth = useAuthStore()
 const stats = ref<{ total_months: number; months: { month: string; pass_rate: string; qualified: number; deduct_amount: string | null; payable_amount: string | null }[] } | null>(null)
 const pointCount = ref(0)
 const serviceCount = ref(0)
 const powerCount = ref(0)
-
-function rateTag(rate: string) {
-  const n = Number(rate)
-  if (n >= 95) return 'ok'
-  if (n >= 85) return 'warn'
-  return 'bad'
-}
 
 onMounted(async () => {
   try {

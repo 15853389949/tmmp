@@ -42,24 +42,24 @@
           <button class="btn primary" @click="onGenService" :disabled="generating">生成结算单</button>
         </div>
       </div>
-      <div class="table-wrap mt-14">
+      <ActionToolbar class="mt-14" :actions="serviceToolbarActions" @action="onServiceAction" />
+      <div class="table-wrap">
         <table class="tbl">
-          <thead><tr><th>月份</th><th class="num">达标率</th><th class="num">扣费率</th><th class="num">应付金额</th><th>状态</th><th>签字件</th><th>操作</th></tr></thead>
+          <thead><tr><th>月份</th><th class="num">达标率</th><th class="num">扣费率</th><th class="num">应付金额</th><th>状态</th><th>签字件</th></tr></thead>
           <tbody>
-            <tr v-for="s in serviceList" :key="s.id">
+            <tr
+              v-for="s in serviceList"
+              :key="s.id"
+              class="cursor-pointer"
+              :class="{ 'row-active': selectedServiceId === s.id }"
+              @click="selectedServiceId = s.id"
+            >
               <td><b>{{ s.month }}</b></td>
               <td class="num">{{ s.pass_rate }}%</td>
               <td class="num">{{ s.deduct_rate }}</td>
               <td class="num money">{{ s.payable_amount }}</td>
               <td><span class="tag" :class="statusTag(s.status)">{{ s.status }}</span></td>
               <td class="small">{{ s.sign_file_id ? '已归档 #' + s.sign_file_id : '未归档' }}</td>
-              <td>
-                <div class="btn-row">
-                  <button v-if="s.status === '待确认'" class="btn sm" @click="onTransition('service', s, 'submit')">提交</button>
-                  <button v-if="s.status === '待确认' && auth.isPartyA" class="btn sm primary" @click="onTransition('service', s, 'confirm')">甲方确认</button>
-                  <button v-if="s.status === '已确认' && (auth.isPartyA || auth.isAdmin)" class="btn sm primary" @click="onTransition('service', s, 'lock')">锁定</button>
-                </div>
-              </td>
             </tr>
           </tbody>
         </table>
@@ -80,24 +80,24 @@
           <button class="btn primary" @click="onGenPower" :disabled="generating">生成结算单</button>
         </div>
       </div>
-      <div class="table-wrap mt-14">
+      <ActionToolbar class="mt-14" :actions="powerToolbarActions" @action="onPowerAction" />
+      <div class="table-wrap">
         <table class="tbl">
-          <thead><tr><th>月份</th><th class="num">用电量</th><th class="num">乙方电价</th><th class="num">应付金额</th><th>账单号</th><th>状态</th><th>操作</th></tr></thead>
+          <thead><tr><th>月份</th><th class="num">用电量</th><th class="num">乙方电价</th><th class="num">应付金额</th><th>账单号</th><th>状态</th></tr></thead>
           <tbody>
-            <tr v-for="p in powerList" :key="p.id">
+            <tr
+              v-for="p in powerList"
+              :key="p.id"
+              class="cursor-pointer"
+              :class="{ 'row-active': selectedPowerId === p.id }"
+              @click="selectedPowerId = p.id"
+            >
               <td><b>{{ p.month }}</b></td>
               <td class="num">{{ p.power_usage }}</td>
               <td class="num">{{ p.party_b_price }}</td>
               <td class="num money">{{ p.payable_amount }}</td>
               <td>{{ p.bill_no }}</td>
               <td><span class="tag" :class="statusTag(p.status)">{{ p.status }}</span></td>
-              <td>
-                <div class="btn-row">
-                  <button v-if="p.status === '待确认'" class="btn sm" @click="onTransition('power', p, 'submit')">提交</button>
-                  <button v-if="p.status === '待确认' && auth.isPartyA" class="btn sm primary" @click="onTransition('power', p, 'confirm')">甲方确认</button>
-                  <button v-if="p.status === '已确认' && (auth.isPartyA || auth.isAdmin)" class="btn sm primary" @click="onTransition('power', p, 'lock')">锁定</button>
-                </div>
-              </td>
             </tr>
           </tbody>
         </table>
@@ -108,10 +108,13 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { calculationApi, settlementsApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
+import ActionToolbar from '@/components/ActionToolbar.vue'
+import type { ToolbarAction } from '@/components/action-toolbar'
+import { statusTag, currentMonth } from '@/utils/format'
 
 interface Settle { id: number; month: string; status: string; payable_amount: string; sign_file_id: number | null; [k: string]: unknown }
 const auth = useAuthStore()
@@ -131,13 +134,36 @@ const serviceList = ref<Settle[]>([])
 const powerList = ref<Settle[]>([])
 const generating = ref(false)
 const toast = useToastStore()
-const now = new Date()
-const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+const defaultMonth = currentMonth()
 const serviceForm = reactive({ month: defaultMonth, other_deduct_amount: '0', other_deduct_note: '' })
 const powerForm = reactive({ month: defaultMonth, party_a_price: '', bill_no: '', start_reading: '', end_reading: '', multiplier: '1' })
 
-function statusTag(s: string) {
-  return s === '已锁定' ? 'ok' : s === '已确认' ? 'info' : 'warn'
+const selectedServiceId = ref<number | null>(null)
+const selectedPowerId = ref<number | null>(null)
+const selectedService = computed(() => serviceList.value.find((s) => s.id === selectedServiceId.value) ?? null)
+const selectedPower = computed(() => powerList.value.find((p) => p.id === selectedPowerId.value) ?? null)
+
+function transitionActions(selected: Settle | null): ToolbarAction[] {
+  const actions: ToolbarAction[] = []
+  if (!selected) return actions
+  if (selected.status === '待确认') {
+    actions.push({ key: 'submit', label: '提交' })
+    if (auth.isPartyA) actions.push({ key: 'confirm', label: '甲方确认', variant: 'primary' })
+  }
+  if (selected.status === '已确认' && (auth.isPartyA || auth.isAdmin)) {
+    actions.push({ key: 'lock', label: '锁定', variant: 'primary' })
+  }
+  return actions
+}
+
+const serviceToolbarActions = computed(() => transitionActions(selectedService.value))
+const powerToolbarActions = computed(() => transitionActions(selectedPower.value))
+
+function onServiceAction(key: string) {
+  if (selectedService.value) onTransition('service', selectedService.value, key)
+}
+function onPowerAction(key: string) {
+  if (selectedPower.value) onTransition('power', selectedPower.value, key)
 }
 
 async function onCalcService() {
@@ -164,6 +190,8 @@ async function load() {
   const [s, p] = await Promise.all([settlementsApi.listService(), settlementsApi.listPower()])
   serviceList.value = s.data
   powerList.value = p.data
+  if (selectedServiceId.value && !serviceList.value.some((x) => x.id === selectedServiceId.value)) selectedServiceId.value = null
+  if (selectedPowerId.value && !powerList.value.some((x) => x.id === selectedPowerId.value)) selectedPowerId.value = null
 }
 
 async function onGenService() {

@@ -120,6 +120,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
 import ActionToolbar from '@/components/ActionToolbar.vue'
 import type { ToolbarAction } from '@/components/action-toolbar'
+import { rateTag, statusTag, currentMonth } from '@/utils/format'
 
 interface Task { id: number; month: string; season: string; qualified_count: number; total_count: number; pass_rate: string; status: string; measure_dates: string[] }
 interface Item { point_no: string; floor: string; location: string; measure_seq: number; is_qualified: boolean | null; judge_basis: string | null }
@@ -178,19 +179,10 @@ function onToolbarAction(key: string) {
   else if (key === 'delete') onDeleteSelected()
 }
 
-const now = new Date()
 const createForm = reactive({
-  month: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`,
+  month: currentMonth(),
   dates: ['', '', ''] as string[],
 })
-
-function rateTag(rate: string) {
-  const n = Number(rate)
-  return n >= 95 ? 'ok' : n >= 85 ? 'warn' : 'bad'
-}
-function statusTag(s: string) {
-  return s === '已汇总' || s === '已锁定' ? 'ok' : 'info'
-}
 
 async function load() {
   loading.value = true

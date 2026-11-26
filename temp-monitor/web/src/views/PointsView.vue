@@ -5,7 +5,6 @@
         <h1>测点档案</h1>
         <p>16 处测点：空间 T01–T14，机房供回水 G01/G02。档案变更需留痕追溯。</p>
       </div>
-      <button class="btn primary" @click="openCreate">{{ showForm ? '收起表单' : '+ 新增测点' }}</button>
     </div>
 
     <div class="card card-pad" v-if="showForm">
@@ -39,14 +38,21 @@
 
     <div class="card card-pad">
       <h3 class="card-title">测点列表（{{ points.length }}）</h3>
+      <ActionToolbar :actions="toolbarActions" @action="onToolbarAction" />
       <div v-if="loading" class="loading">加载中…</div>
       <div v-else class="table-wrap">
         <table class="tbl">
           <thead>
-            <tr><th>测点编号</th><th>楼层/区域</th><th>具体位置</th><th>类型</th><th>状态</th><th>操作</th></tr>
+            <tr><th>测点编号</th><th>楼层/区域</th><th>具体位置</th><th>类型</th><th>状态</th></tr>
           </thead>
           <tbody>
-            <tr v-for="p in points" :key="p.id">
+            <tr
+              v-for="p in points"
+              :key="p.id"
+              class="cursor-pointer"
+              :class="{ 'row-active': selectedId === p.id }"
+              @click="selectedId = p.id"
+            >
               <td><b>{{ p.point_no }}</b></td>
               <td>{{ p.floor }}</td>
               <td>{{ p.location }}</td>
@@ -56,7 +62,6 @@
                 </span>
               </td>
               <td><span class="tag ok">启用</span></td>
-              <td><button class="btn sm" @click="openEdit(p)">编辑</button></td>
             </tr>
           </tbody>
         </table>
@@ -67,9 +72,11 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { pointsApi } from '@/api'
 import { useToastStore } from '@/stores/toast'
+import ActionToolbar from '@/components/ActionToolbar.vue'
+import type { ToolbarAction } from '@/components/action-toolbar'
 
 interface Point { id: number; point_no: string; floor: string; location: string; point_type: string; status: number }
 const points = ref<Point[]>([])
@@ -80,6 +87,18 @@ const submitting = ref(false)
 const formError = ref('')
 const toast = useToastStore()
 const form = reactive({ point_no: '', floor: '', location: '', point_type: 'spatial' })
+const selectedId = ref<number | null>(null)
+const selectedPoint = computed(() => points.value.find((p) => p.id === selectedId.value) ?? null)
+
+const toolbarActions = computed<ToolbarAction[]>(() => [
+  { key: 'create', label: showForm.value ? '收起表单' : '新增', variant: 'primary' },
+  { key: 'edit', label: '编辑', disabled: !selectedPoint.value },
+])
+
+function onToolbarAction(key: string) {
+  if (key === 'create') openCreate()
+  else if (key === 'edit' && selectedPoint.value) openEdit(selectedPoint.value)
+}
 
 async function load() {
   loading.value = true

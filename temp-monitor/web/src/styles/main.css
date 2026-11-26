@@ -183,7 +183,6 @@ a { color: var(--primary); text-decoration: none; }
 .btn.danger:hover { background: var(--danger-light); }
 .btn.sm { padding: 5px 11px; font-size: 12px; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
-.btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
 
 .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }
 .form-field label { display: block; font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 6px; }

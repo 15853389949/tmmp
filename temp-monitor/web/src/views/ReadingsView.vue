@@ -125,6 +125,7 @@ import { pointsApi, readingsApi, assessmentsApi } from '@/api'
 import { useToastStore } from '@/stores/toast'
 import ActionToolbar from '@/components/ActionToolbar.vue'
 import type { ToolbarAction } from '@/components/action-toolbar'
+import { formatTime } from '@/utils/format'
 
 interface Point { id: number; point_no: string; floor: string }
 interface Task { id: number; month: string; season: string; status: string; measure_dates: string[]; qualified_count: number; total_count: number }
@@ -167,10 +168,6 @@ function onToolbarAction(key: string) {
   if (key === 'add') onAddReading()
   else if (key === 'edit') onEditSelected()
   else if (key === 'delete') onDeleteSelected()
-}
-
-function formatTime(t: string) {
-  return t ? t.replace('T', ' ').slice(0, 19) : ''
 }
 
 async function loadAll() {
