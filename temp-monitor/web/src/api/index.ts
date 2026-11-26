@@ -20,6 +20,7 @@ export const pointsApi = {
     http.post('/points', payload),
   update: (id: number, payload: { point_no: string; floor: string; location: string; point_type: string }) =>
     http.put(`/points/${id}`, payload),
+  remove: (id: number) => http.delete(`/points/${id}`),
 }
 
 export const readingsApi = {

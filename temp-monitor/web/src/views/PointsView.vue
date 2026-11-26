@@ -74,6 +74,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { pointsApi } from '@/api'
+import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
 import ActionToolbar from '@/components/ActionToolbar.vue'
 import type { ToolbarAction } from '@/components/action-toolbar'
@@ -85,27 +86,58 @@ const showForm = ref(false)
 const editingId = ref<number | null>(null)
 const submitting = ref(false)
 const formError = ref('')
+const auth = useAuthStore()
 const toast = useToastStore()
 const form = reactive({ point_no: '', floor: '', location: '', point_type: 'spatial' })
 const selectedId = ref<number | null>(null)
+const deletingId = ref<number | null>(null)
 const selectedPoint = computed(() => points.value.find((p) => p.id === selectedId.value) ?? null)
 
-const toolbarActions = computed<ToolbarAction[]>(() => [
-  { key: 'create', label: showForm.value ? '收起表单' : '新增', variant: 'primary' },
-  { key: 'edit', label: '编辑', disabled: !selectedPoint.value },
-])
+const toolbarActions = computed<ToolbarAction[]>(() => {
+  const actions: ToolbarAction[] = [
+    { key: 'create', label: showForm.value ? '收起表单' : '新增', variant: 'primary' },
+    { key: 'edit', label: '编辑', disabled: !selectedPoint.value },
+  ]
+  if (auth.isAdmin) {
+    actions.push({
+      key: 'delete',
+      label: deletingId.value !== null ? '删除中…' : '删除',
+      variant: 'danger',
+      disabled: !selectedPoint.value || deletingId.value !== null,
+    })
+  }
+  return actions
+})
 
 function onToolbarAction(key: string) {
   if (key === 'create') openCreate()
   else if (key === 'edit' && selectedPoint.value) openEdit(selectedPoint.value)
+  else if (key === 'delete' && selectedPoint.value) onDelete(selectedPoint.value)
 }
 
 async function load() {
   loading.value = true
   try {
     points.value = (await pointsApi.list()).data
+    if (selectedId.value && !points.value.some((p) => p.id === selectedId.value)) selectedId.value = null
   } finally {
     loading.value = false
+  }
+}
+
+async function onDelete(p: Point) {
+  if (!window.confirm(`确定删除测点 ${p.point_no}（${p.floor} ${p.location}）吗？历史测温与考核记录仍可按原编号追溯。`)) return
+  deletingId.value = p.id
+  try {
+    await pointsApi.remove(p.id)
+    if (selectedId.value === p.id) selectedId.value = null
+    if (editingId.value === p.id) closeForm()
+    toast.success('测点已删除')
+    await load()
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '删除失败')
+  } finally {
+    deletingId.value = null
   }
 }
 
