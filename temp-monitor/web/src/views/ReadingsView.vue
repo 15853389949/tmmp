@@ -26,7 +26,10 @@
     </div>
 
     <div class="card card-pad">
-      <h3 class="card-title">{{ editingId ? '修改测温记录' : '单条录入' }}</h3>
+      <h3 class="card-title">
+        {{ editingId ? '修改测温记录' : '单条录入' }}
+        <span v-if="editingReading" class="muted small"> · {{ editingReading.point_no }} {{ formatTime(editingReading.measure_time) }}</span>
+      </h3>
       <form class="inline-form" @submit.prevent="onSingle">
         <div class="form-field">
           <label>测点编号</label>
@@ -80,14 +83,28 @@
 
     <div class="card card-pad">
       <h3 class="card-title">测温记录（{{ filteredReadings.length }}）</h3>
+      <div class="toolbar">
+        <button class="btn primary" @click="onAddReading">新增</button>
+        <button class="btn" :disabled="!selectedReading" @click="onEditSelected">编辑</button>
+        <button class="btn danger" :disabled="!selectedReading || deletingId !== null" @click="onDeleteSelected">
+          {{ deletingId !== null ? '删除中…' : '删除' }}
+        </button>
+        <span class="toolbar-hint">点击表格行选中记录后再操作</span>
+      </div>
       <div v-if="loading" class="loading">加载中…</div>
       <div v-else class="table-wrap">
         <table class="tbl">
           <thead>
-            <tr><th>测点</th><th>测温时间</th><th>次序</th><th class="num">温度</th><th>符合性</th><th>达标</th><th>营业时段</th><th>操作</th></tr>
+            <tr><th>测点</th><th>测温时间</th><th>次序</th><th class="num">温度</th><th>符合性</th><th>达标</th><th>营业时段</th></tr>
           </thead>
           <tbody>
-            <tr v-for="r in filteredReadings.slice(0, 200)" :key="r.id" :class="{ 'row-active': editingId === r.id }">
+            <tr
+              v-for="r in filteredReadings.slice(0, 200)"
+              :key="r.id"
+              class="cursor-pointer"
+              :class="{ 'row-active': selectedId === r.id }"
+              @click="selectedId = r.id"
+            >
               <td><b>{{ r.point_no }}</b></td>
               <td>{{ formatTime(r.measure_time) }}</td>
               <td>第{{ r.measure_seq }}次</td>
@@ -99,14 +116,6 @@
                 <span v-else class="tag gray">—</span>
               </td>
               <td><span class="tag" :class="r.in_business_hour ? 'info' : 'gray'">{{ r.in_business_hour ? '是' : '否' }}</span></td>
-              <td>
-                <div class="btn-row">
-                  <button class="btn sm" @click="onEditReading(r)">修改</button>
-                  <button class="btn sm danger" @click="onDeleteReading(r)" :disabled="deletingId === r.id">
-                    {{ deletingId === r.id ? '删除中…' : '删除' }}
-                  </button>
-                </div>
-              </td>
             </tr>
           </tbody>
         </table>
@@ -134,6 +143,7 @@ const loading = ref(true)
 const submitting = ref(false)
 const importing = ref(false)
 const editingId = ref<number | null>(null)
+const selectedId = ref<number | null>(null)
 const deletingId = ref<number | null>(null)
 const toast = useToastStore()
 const importResult = ref<{ imported: number; failed: number; errors: string[]; season: string } | null>(null)
@@ -144,6 +154,8 @@ const single = reactive({ point_no: '', measure_time: '', measure_seq: 1, temp_v
 const currentTask = computed(() => tasks.value.find((t) => t.id === selectedTaskId.value))
 // 列表已由后端按 assess_id 过滤（见 loadReadings），此处直接使用
 const filteredReadings = computed(() => readings.value)
+const selectedReading = computed(() => readings.value.find((r) => r.id === selectedId.value) ?? null)
+const editingReading = computed(() => readings.value.find((r) => r.id === editingId.value) ?? null)
 
 function formatTime(t: string) {
   return t ? t.replace('T', ' ').slice(0, 19) : ''
@@ -169,6 +181,7 @@ async function loadReadings() {
 async function onTaskChange() {
   importResult.value = null
   if (editingId.value) cancelEdit()
+  selectedId.value = null
   await loadReadings()
 }
 
@@ -201,7 +214,22 @@ async function onSingle() {
   }
 }
 
+function onAddReading() {
+  cancelEdit()
+  selectedId.value = null
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+function onEditSelected() {
+  if (selectedReading.value) onEditReading(selectedReading.value)
+}
+
+function onDeleteSelected() {
+  if (selectedReading.value) onDeleteReading(selectedReading.value)
+}
+
 function onEditReading(r: Reading) {
+  selectedId.value = r.id
   editingId.value = r.id
   single.point_no = r.point_no
   single.measure_time = formatTime(r.measure_time)
@@ -225,6 +253,7 @@ async function onDeleteReading(r: Reading) {
   deletingId.value = r.id
   try {
     await readingsApi.remove(r.id)
+    if (selectedId.value === r.id) selectedId.value = null
     if (editingId.value === r.id) cancelEdit()
     toast.success('测温记录已删除')
     await loadReadings()

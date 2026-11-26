@@ -5,9 +5,6 @@
         <h1>月度考核</h1>
         <p>每月固定 3 次现场测温、共 48 条明细；达标率与扣费依据开发文档规则自动核算。</p>
       </div>
-      <button v-if="auth.isAdmin" class="btn primary" @click="showCreate = !showCreate">
-        {{ showCreate ? '收起' : '+ 生成月度任务' }}
-      </button>
     </div>
 
     <div class="card card-pad" v-if="showCreate">
@@ -63,37 +60,45 @@
 
     <div class="card card-pad">
       <h3 class="card-title">考核任务列表</h3>
+      <div class="toolbar">
+        <button v-if="auth.isAdmin" class="btn primary" @click="showCreate = !showCreate">
+          {{ showCreate ? '收起' : '新增' }}
+        </button>
+        <button class="btn" :disabled="!selectedTask" @click="viewSelected">明细</button>
+        <button class="btn" :disabled="!selectedTask || summarizingId !== null" @click="onSummarizeSelected">
+          {{ summarizingId !== null ? '核算中…' : '汇总核算' }}
+        </button>
+        <template v-if="auth.isAdmin">
+          <button class="btn" :disabled="!selectedTask || !!editingTask" @click="onEditSelected">编辑</button>
+          <button class="btn danger" :disabled="!selectedTask || deletingId !== null" @click="onDeleteSelected">
+            {{ deletingId !== null ? '删除中…' : '删除' }}
+          </button>
+        </template>
+        <span class="toolbar-hint">点击表格行选中任务后再操作</span>
+      </div>
       <div v-if="loading" class="loading">加载中…</div>
       <div v-else class="table-wrap">
         <table class="tbl">
           <thead>
-            <tr><th>月份</th><th>供能季</th><th class="num">达标/总数</th><th class="num">达标率</th><th>状态</th><th>操作</th></tr>
+            <tr><th>月份</th><th>供能季</th><th class="num">达标/总数</th><th class="num">达标率</th><th>状态</th></tr>
           </thead>
           <tbody>
-            <tr v-for="t in tasks" :key="t.id">
+            <tr
+              v-for="t in tasks"
+              :key="t.id"
+              class="cursor-pointer"
+              :class="{ 'row-active': selectedId === t.id }"
+              @click="selectedId = t.id"
+            >
               <td><b>{{ t.month }}</b></td>
               <td>{{ t.season === 'heating' ? '供热季' : '供冷季' }}</td>
               <td class="num">{{ t.qualified_count }} / {{ t.total_count }}</td>
               <td class="num"><span class="tag" :class="rateTag(t.pass_rate)">{{ t.pass_rate }}%</span></td>
               <td><span class="tag" :class="statusTag(t.status)">{{ t.status }}</span></td>
-              <td>
-                <div class="btn-row">
-                  <button class="btn sm" @click="viewDetail(t)">明细</button>
-                  <button class="btn sm primary" @click="onSummarize(t)" :disabled="summarizingId === t.id">
-                    {{ summarizingId === t.id ? '核算中…' : '汇总核算' }}
-                  </button>
-                  <template v-if="auth.isAdmin">
-                    <button class="btn sm" @click="onEdit(t)">编辑</button>
-                    <button class="btn sm danger" @click="onDelete(t)" :disabled="deletingId === t.id">
-                      {{ deletingId === t.id ? '删除中…' : '删除' }}
-                    </button>
-                  </template>
-                </div>
-              </td>
             </tr>
           </tbody>
         </table>
-        <div v-if="!tasks.length" class="empty">暂无考核任务，点击右上角生成月度任务</div>
+        <div v-if="!tasks.length" class="empty">暂无考核任务，点击工具栏「新增」生成月度任务</div>
       </div>
     </div>
 
@@ -124,7 +129,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { assessmentsApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
@@ -143,10 +148,12 @@ const createError = ref('')
 const summarizingId = ref<number | null>(null)
 const deletingId = ref<number | null>(null)
 const editingTask = ref<Task | null>(null)
+const selectedId = ref<number | null>(null)
 const saving = ref(false)
 const editError = ref('')
 const editForm = reactive({ month: '', dates: ['', '', ''] as string[] })
 const toast = useToastStore()
+const selectedTask = computed(() => tasks.value.find((t) => t.id === selectedId.value) ?? null)
 
 const now = new Date()
 const createForm = reactive({
@@ -166,6 +173,12 @@ async function load() {
   loading.value = true
   try {
     tasks.value = (await assessmentsApi.listTasks()).data
+    if (selectedId.value && !tasks.value.some((t) => t.id === selectedId.value)) {
+      selectedId.value = null
+      detailTask.value = null
+      items.value = []
+      editingTask.value = null
+    }
   } finally {
     loading.value = false
   }
@@ -177,6 +190,7 @@ async function onCreate() {
   try {
     await assessmentsApi.createTask({ month: createForm.month, measure_dates: createForm.dates })
     showCreate.value = false
+    selectedId.value = null
     await load()
   } catch (e) {
     createError.value = e instanceof Error ? e.message : '生成失败'
@@ -185,7 +199,24 @@ async function onCreate() {
   }
 }
 
+function onEditSelected() {
+  if (selectedTask.value) onEdit(selectedTask.value)
+}
+
+function onDeleteSelected() {
+  if (selectedTask.value) onDelete(selectedTask.value)
+}
+
+function viewSelected() {
+  if (selectedTask.value) viewDetail(selectedTask.value)
+}
+
+function onSummarizeSelected() {
+  if (selectedTask.value) onSummarize(selectedTask.value)
+}
+
 function onEdit(t: Task) {
+  selectedId.value = t.id
   showCreate.value = false
   editError.value = ''
   editingTask.value = t
@@ -218,6 +249,7 @@ async function onDelete(t: Task) {
   deletingId.value = t.id
   try {
     await assessmentsApi.removeTask(t.id)
+    if (selectedId.value === t.id) selectedId.value = null
     if (detailTask.value?.id === t.id) {
       detailTask.value = null
       items.value = []
