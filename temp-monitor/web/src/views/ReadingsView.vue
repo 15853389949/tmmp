@@ -83,14 +83,7 @@
 
     <div class="card card-pad">
       <h3 class="card-title">测温记录（{{ filteredReadings.length }}）</h3>
-      <div class="toolbar">
-        <button class="btn primary" @click="onAddReading">新增</button>
-        <button class="btn" :disabled="!selectedReading" @click="onEditSelected">编辑</button>
-        <button class="btn danger" :disabled="!selectedReading || deletingId !== null" @click="onDeleteSelected">
-          {{ deletingId !== null ? '删除中…' : '删除' }}
-        </button>
-        <span class="toolbar-hint">点击表格行选中记录后再操作</span>
-      </div>
+      <ActionToolbar :actions="toolbarActions" @action="onToolbarAction" />
       <div v-if="loading" class="loading">加载中…</div>
       <div v-else class="table-wrap">
         <table class="tbl">
@@ -130,6 +123,8 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { pointsApi, readingsApi, assessmentsApi } from '@/api'
 import { useToastStore } from '@/stores/toast'
+import ActionToolbar from '@/components/ActionToolbar.vue'
+import type { ToolbarAction } from '@/components/action-toolbar'
 
 interface Point { id: number; point_no: string; floor: string }
 interface Task { id: number; month: string; season: string; status: string; measure_dates: string[]; qualified_count: number; total_count: number }
@@ -156,6 +151,23 @@ const currentTask = computed(() => tasks.value.find((t) => t.id === selectedTask
 const filteredReadings = computed(() => readings.value)
 const selectedReading = computed(() => readings.value.find((r) => r.id === selectedId.value) ?? null)
 const editingReading = computed(() => readings.value.find((r) => r.id === editingId.value) ?? null)
+
+const toolbarActions = computed<ToolbarAction[]>(() => [
+  { key: 'add', label: '新增', variant: 'primary' },
+  { key: 'edit', label: '编辑', disabled: !selectedReading.value },
+  {
+    key: 'delete',
+    label: deletingId.value !== null ? '删除中…' : '删除',
+    variant: 'danger',
+    disabled: !selectedReading.value || deletingId.value !== null,
+  },
+])
+
+function onToolbarAction(key: string) {
+  if (key === 'add') onAddReading()
+  else if (key === 'edit') onEditSelected()
+  else if (key === 'delete') onDeleteSelected()
+}
 
 function formatTime(t: string) {
   return t ? t.replace('T', ' ').slice(0, 19) : ''

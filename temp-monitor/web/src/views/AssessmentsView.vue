@@ -60,22 +60,7 @@
 
     <div class="card card-pad">
       <h3 class="card-title">考核任务列表</h3>
-      <div class="toolbar">
-        <button v-if="auth.isAdmin" class="btn primary" @click="showCreate = !showCreate">
-          {{ showCreate ? '收起' : '新增' }}
-        </button>
-        <button class="btn" :disabled="!selectedTask" @click="viewSelected">明细</button>
-        <button class="btn" :disabled="!selectedTask || summarizingId !== null" @click="onSummarizeSelected">
-          {{ summarizingId !== null ? '核算中…' : '汇总核算' }}
-        </button>
-        <template v-if="auth.isAdmin">
-          <button class="btn" :disabled="!selectedTask || !!editingTask" @click="onEditSelected">编辑</button>
-          <button class="btn danger" :disabled="!selectedTask || deletingId !== null" @click="onDeleteSelected">
-            {{ deletingId !== null ? '删除中…' : '删除' }}
-          </button>
-        </template>
-        <span class="toolbar-hint">点击表格行选中任务后再操作</span>
-      </div>
+      <ActionToolbar :actions="toolbarActions" @action="onToolbarAction" />
       <div v-if="loading" class="loading">加载中…</div>
       <div v-else class="table-wrap">
         <table class="tbl">
@@ -133,6 +118,8 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { assessmentsApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
+import ActionToolbar from '@/components/ActionToolbar.vue'
+import type { ToolbarAction } from '@/components/action-toolbar'
 
 interface Task { id: number; month: string; season: string; qualified_count: number; total_count: number; pass_rate: string; status: string; measure_dates: string[] }
 interface Item { point_no: string; floor: string; location: string; measure_seq: number; is_qualified: boolean | null; judge_basis: string | null }
@@ -154,6 +141,42 @@ const editError = ref('')
 const editForm = reactive({ month: '', dates: ['', '', ''] as string[] })
 const toast = useToastStore()
 const selectedTask = computed(() => tasks.value.find((t) => t.id === selectedId.value) ?? null)
+
+const toolbarActions = computed<ToolbarAction[]>(() => {
+  const actions: ToolbarAction[] = [
+    { key: 'detail', label: '明细', disabled: !selectedTask.value },
+    {
+      key: 'summarize',
+      label: summarizingId.value !== null ? '核算中…' : '汇总核算',
+      disabled: !selectedTask.value || summarizingId.value !== null,
+    },
+  ]
+  if (auth.isAdmin) {
+    actions.unshift({
+      key: 'create',
+      label: showCreate.value ? '收起' : '新增',
+      variant: 'primary',
+    })
+    actions.push(
+      { key: 'edit', label: '编辑', disabled: !selectedTask.value || !!editingTask.value },
+      {
+        key: 'delete',
+        label: deletingId.value !== null ? '删除中…' : '删除',
+        variant: 'danger',
+        disabled: !selectedTask.value || deletingId.value !== null,
+      },
+    )
+  }
+  return actions
+})
+
+function onToolbarAction(key: string) {
+  if (key === 'create') showCreate.value = !showCreate.value
+  else if (key === 'detail') viewSelected()
+  else if (key === 'summarize') onSummarizeSelected()
+  else if (key === 'edit') onEditSelected()
+  else if (key === 'delete') onDeleteSelected()
+}
 
 const now = new Date()
 const createForm = reactive({

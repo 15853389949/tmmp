@@ -185,11 +185,6 @@ a { color: var(--primary); text-decoration: none; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
 
-/* 选中行 + 工具栏操作模式 */
-.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 0 14px; }
-.toolbar .toolbar-sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
-.toolbar .toolbar-hint { font-size: 12px; color: var(--ink-2); margin-left: auto; }
-
 .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }
 .form-field label { display: block; font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 6px; }
 .form-field input, .form-field select, .inline-form input, .inline-form select {
