@@ -13,8 +13,8 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    // 不清空旧资源：浏览器若缓存了旧版 index.html，其引用的旧哈希 JS 仍可访问，
-    // 避免首次加载 404 白屏。磁盘代价极小（每次构建几十 KB）。
-    emptyOutDir: false,
+    // index.html 已设 no-store，浏览器不会缓存旧首页引用旧哈希资源；
+    // 每次构建清空 dist，避免历史 hash 文件堆积。
+    emptyOutDir: true,
   },
 })

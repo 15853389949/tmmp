@@ -316,8 +316,8 @@ onMounted(loadAll)
 </script>
 
 <style scoped>
-.notice { background: #fff8e6; border: 1px solid #ffe0a3; color: #8a5a00; padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 13px; }
-.import-result { margin-top: 10px; padding: 8px 12px; background: #eef7ff; border-radius: 6px; font-size: 13px; color: var(--primary); }
+.notice { background: var(--warning-light); border: 1px solid #fde68a; color: #854d0e; padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 13px; }
+.import-result { margin-top: 10px; padding: 8px 12px; background: var(--cool-light); border-radius: 6px; font-size: 13px; color: var(--cool-dark); }
 .check-line { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
 .filter-row { align-items: flex-end; }
 .mt-14 { margin-top: 14px; }

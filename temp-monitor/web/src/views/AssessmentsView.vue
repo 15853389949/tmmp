@@ -7,6 +7,8 @@
       </div>
     </div>
 
+    <ConditionBar :season="activeSeason" :note="selectedTask ? `当前任务 ${selectedTask.month}` : '选中任务可查看对应工况'" />
+
     <div class="card card-pad" v-if="showCreate">
       <h3 class="card-title">生成月度考核任务</h3>
       <div v-if="createError" class="msg-error">{{ createError }}</div>
@@ -58,7 +60,7 @@
       <p class="muted small">修改供能季（跨 4/10 月）后，原有达标判定会失效，请重新执行"汇总核算"。</p>
     </div>
 
-    <div class="card card-pad">
+    <div class="card card-pad ledger">
       <h3 class="card-title">考核任务列表</h3>
       <ActionToolbar :actions="toolbarActions" @action="onToolbarAction" />
       <div v-if="loading" class="loading">加载中…</div>
@@ -87,7 +89,7 @@
       </div>
     </div>
 
-    <div class="card card-pad" v-if="detailTask">
+    <div class="card card-pad ledger" v-if="detailTask">
       <h3 class="card-title">{{ detailTask.month }} 考核明细（{{ items.length }} 条）</h3>
       <div class="table-wrap">
         <table class="tbl">
@@ -120,6 +122,7 @@ import { assessmentsApi, monitoringApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
 import ActionToolbar from '@/components/ActionToolbar.vue'
+import ConditionBar from '@/components/ConditionBar.vue'
 import type { ToolbarAction } from '@/components/action-toolbar'
 import { rateTag, statusTag, currentMonth } from '@/utils/format'
 
@@ -144,6 +147,11 @@ const editError = ref('')
 const editForm = reactive({ month: '', dates: ['', '', ''] as string[] })
 const toast = useToastStore()
 const selectedTask = computed(() => tasks.value.find((t) => t.id === selectedId.value) ?? null)
+const activeSeason = computed<'heating' | 'cooling'>(() => {
+  if (selectedTask.value) return selectedTask.value.season === 'cooling' ? 'cooling' : 'heating'
+  const month = new Date().getMonth() + 1
+  return month >= 4 && month <= 10 ? 'cooling' : 'heating'
+})
 
 const toolbarActions = computed<ToolbarAction[]>(() => {
   const actions: ToolbarAction[] = [

@@ -63,8 +63,8 @@ const rightLabel = computed(() => (sorted.value.length ? formatTime(sorted.value
 .monitor-trend { width: 100%; }
 .chart { width: 100%; height: auto; display: block; }
 .grid { stroke: var(--line); stroke-width: 0.5; stroke-dasharray: 3 3; }
-.axis { fill: var(--ink-3); font-size: 11px; }
-.line { fill: none; stroke: var(--primary); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.dot { fill: var(--primary); }
+.axis { fill: var(--ink-3); font-size: 11px; font-family: var(--font-num); }
+.line { fill: none; stroke: var(--cool); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.dot { fill: var(--cool); }
 .empty-t { fill: var(--ink-3); font-size: 13px; }
 </style>

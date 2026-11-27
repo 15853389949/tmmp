@@ -30,7 +30,9 @@
       </div>
     </div>
 
-    <div class="card card-pad mt-18">
+    <ConditionBar :season="currentSeason" note="达标判定依据" class="mt-18" />
+
+    <div class="card card-pad">
       <h3 class="card-title">业务办理入口</h3>
       <div class="stat-grid">
         <RouterLink to="/readings" class="stat-card cursor-pointer">
@@ -60,7 +62,7 @@
       <TrendCharts :months="stats.months" />
     </div>
 
-    <div class="card card-pad" v-if="stats && stats.months.length">
+    <div class="card card-pad ledger" v-if="stats && stats.months.length">
       <h3 class="card-title">达标率与扣费明细</h3>
       <div class="table-wrap">
         <table class="tbl">
@@ -81,14 +83,20 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import TrendCharts from '@/components/TrendCharts.vue'
+import ConditionBar from '@/components/ConditionBar.vue'
 import { reportsApi, pointsApi, settlementsApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { rateTag } from '@/utils/format'
 
 const auth = useAuthStore()
+// 供冷季 4–10 月，其余供热季
+const currentSeason = computed<'heating' | 'cooling'>(() => {
+  const month = new Date().getMonth() + 1
+  return month >= 4 && month <= 10 ? 'cooling' : 'heating'
+})
 const stats = ref<{ total_months: number; months: { month: string; pass_rate: string; qualified: number; deduct_amount: string | null; payable_amount: string | null }[] } | null>(null)
 const pointCount = ref(0)
 const serviceCount = ref(0)

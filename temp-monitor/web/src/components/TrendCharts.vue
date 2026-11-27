@@ -124,9 +124,9 @@ const bars = computed(() =>
 .chart-card { padding: 18px 20px; }
 .chart { width: 100%; height: auto; display: block; }
 .grid { stroke: var(--line); stroke-width: 0.5; stroke-dasharray: 3 3; }
-.axis { fill: var(--ink-3); font-size: 11px; }
+.axis { fill: var(--ink-3); font-size: 11px; font-family: var(--font-num); }
 .line { fill: none; stroke: var(--primary); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.area { fill: rgba(37, 99, 235, 0.1); }
+.area { fill: rgba(180, 83, 9, 0.12); }
 .dot.ok { fill: var(--success); }
 .dot.warn { fill: var(--warning); }
 .dot.bad { fill: var(--danger); }

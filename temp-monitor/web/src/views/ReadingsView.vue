@@ -8,6 +8,8 @@
       <button class="btn" @click="downloadTemplate">下载导入模板</button>
     </div>
 
+    <ConditionBar :season="activeSeason" :note="currentTask ? `当前任务 ${currentTask.month}` : '未选任务，按当前月份推断'" />
+
     <div class="card card-pad">
       <h3 class="card-title">选择考核任务</h3>
       <p class="muted small">选中任务后，录入/导入的测温数据才归集到该月并参与 48 条明细核算；同时决定按供热季还是供冷季判定达标。批量导入必须先选任务。</p>
@@ -81,7 +83,7 @@
       </div>
     </div>
 
-    <div class="card card-pad">
+    <div class="card card-pad ledger">
       <h3 class="card-title">测温记录（{{ filteredReadings.length }}）</h3>
       <ActionToolbar :actions="toolbarActions" @action="onToolbarAction" />
       <div v-if="loading" class="loading">加载中…</div>
@@ -125,6 +127,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { pointsApi, readingsApi, assessmentsApi, monitoringApi } from '@/api'
 import { useToastStore } from '@/stores/toast'
 import ActionToolbar from '@/components/ActionToolbar.vue'
+import ConditionBar from '@/components/ConditionBar.vue'
 import type { ToolbarAction } from '@/components/action-toolbar'
 import { formatTime } from '@/utils/format'
 
@@ -150,6 +153,12 @@ const fileInput = ref<HTMLInputElement | null>(null)
 
 const single = reactive({ point_no: '', measure_time: '', measure_seq: 1, temp_value: '', compliance: '' })
 const currentTask = computed(() => tasks.value.find((t) => t.id === selectedTaskId.value))
+// 供冷季 4–10 月，其余供热季；选中任务时以任务为准
+const activeSeason = computed<'heating' | 'cooling'>(() => {
+  if (currentTask.value) return currentTask.value.season === 'cooling' ? 'cooling' : 'heating'
+  const month = new Date().getMonth() + 1
+  return month >= 4 && month <= 10 ? 'cooling' : 'heating'
+})
 // 列表已由后端按 assess_id 过滤（见 loadReadings），此处直接使用
 const filteredReadings = computed(() => readings.value)
 const selectedReading = computed(() => readings.value.find((r) => r.id === selectedId.value) ?? null)
