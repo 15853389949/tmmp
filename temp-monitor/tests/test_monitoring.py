@@ -1,0 +1,261 @@
+"""平台监测数据联动测试：解析/映射/导入/去重/隔离/接口/权限。
+
+数据仅作参考佐证，重点验证与人工测温、考核、结算的物理隔离。
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.database import get_db
+from app.main import app
+from app.models import (
+    Assessment,
+    MonitorBatch,
+    MonitorMapping,
+    MonitorReading,
+    Point,
+    Reading,
+)
+from app.services import bootstrap
+from app.services.monitor_importer import (
+    coerce_collect_time,
+    coerce_temp,
+    parse_rows,
+)
+from app.services.monitor_mapping import parse_location_key, resolve
+from app.services.monitor_service import import_file, map_unmapped_reading
+
+
+# ---------- 解析测试 ----------
+
+
+def test_parse_xls_and_csv_and_xlsx():
+    """三种格式都能解析出关注字段。"""
+    header = ["房间名称", "室内温度", "供暖状态", "采集时间"]
+    row = ["1-1-2层东HOPESHOW", "24.37", "供暖", "2026-11-27 05:49:59"]
+
+    # CSV
+    import csv, io
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(header + ["房屋面积"])
+    w.writerow(row + ["100.00"])
+    rows, errors = parse_rows("data.csv", buf.getvalue().encode("utf-8"))
+    assert not errors and len(rows) == 1
+    assert rows[0]["room_name"] == row[0]
+    assert rows[0]["temp_value"] == "24.37"
+
+    # XLSX
+    from openpyxl import Workbook
+    from io import BytesIO
+    wb = Workbook()
+    ws = wb.active
+    ws.append(header)
+    ws.append(row)
+    b = BytesIO()
+    wb.save(b)
+    rows, errors = parse_rows("data.xlsx", b.getvalue())
+    assert not errors and len(rows) == 1
+    assert rows[0]["room_name"] == row[0]
+
+    # XLS（用 xlrd 生成不可用，改用真实样本若存在则跳过）
+    import os
+    sample = r"C:\Users\Administrator\Downloads\数据查询.xls"
+    if os.path.exists(sample):
+        with open(sample, "rb") as f:
+            rows, errors = parse_rows("数据查询.xls", f.read())
+        assert not errors and len(rows) == 14
+        assert rows[0]["room_name"] == "1-1-负1层西牙刷"
+
+
+def test_parse_missing_header():
+    rows, errors = parse_rows("bad.csv", "分公司,房间号\nA,B\n".encode())
+    assert rows == [] and errors
+
+
+def test_coerce_temp_and_time():
+    assert coerce_temp(" 24.375 ") == Decimal("24.38")  # ROUND_HALF_UP 两位
+    with pytest.raises(ValueError):
+        coerce_temp("abc")
+    assert coerce_collect_time("2026-11-27 06:30:17") == datetime(2026, 11, 27, 6, 30, 17)
+    assert coerce_collect_time("2026-11-27T06:30:17") == datetime(2026, 11, 27, 6, 30, 17)
+    with pytest.raises(ValueError):
+        coerce_collect_time("不是时间")
+
+
+# ---------- 映射测试 ----------
+
+
+@pytest.mark.parametrize("name,key", [
+    ("1-1-负1层西牙刷", "B1-W"),
+    ("1-1-负1层东熟食", "B1-E"),
+    ("1-1-2层东HOPESHOW", "2F-E"),  # 商铺名含 W 字母不应误判
+    ("1-1-6层西羽绒服柱子", "6F-W"),
+    ("1-1-机房设备", None),
+])
+def test_parse_location_key(name, key):
+    assert parse_location_key(name) == key
+
+
+def test_resolve_manual_over_auto(test_db):
+    bootstrap.ensure_monitor_mappings(test_db)
+    # 自动映射
+    assert resolve(test_db, "1-1-2层东HOPESHOW")[0] == "T05"
+    # 人工映射覆盖（更新已有 auto 映射，match_key 唯一）
+    auto_map = test_db.query(MonitorMapping).filter(MonitorMapping.match_key == "2F-E").first()
+    auto_map.point_no = "T06"
+    auto_map.source = "manual"
+    test_db.commit()
+    assert resolve(test_db, "1-1-2层东HOPESHOW")[0] == "T06"
+    # 整段房间名精确映射优先
+    test_db.add(MonitorMapping(match_key="1-1-2层东HOPESHOW", point_no="T07", source="manual", enabled=True, created_by="test"))
+    test_db.commit()
+    assert resolve(test_db, "1-1-2层东HOPESHOW")[0] == "T07"
+
+
+# ---------- 导入测试 ----------
+
+
+def _xls_bytes() -> bytes:
+    """构造最小 .xls 内容：用真实样本，若不存在则跳过。"""
+    import os
+    sample = r"C:\Users\Administrator\Downloads\数据查询.xls"
+    if not os.path.exists(sample):
+        pytest.skip("真实样本 xls 不存在")
+    with open(sample, "rb") as f:
+        return f.read()
+
+
+def test_import_maps_14_and_isolates(test_db, seeded_points):
+    bootstrap.ensure_monitor_mappings(test_db)
+    content = _xls_bytes()
+    batch = import_file(test_db, filename="数据查询.xls", content=content, mode="skip", operator="tester")
+    assert batch.total_rows == 14 and batch.mapped_rows == 14
+    assert batch.unmapped_rows == 0 and batch.error_rows == 0
+
+    rows = test_db.query(MonitorReading).all()
+    assert len(rows) == 14
+    assert {r.point_no if hasattr(r, "point_no") else r.point_id for r in rows}
+    # 隔离：人工测温与考核明细零变化
+    assert test_db.query(Reading).count() == 0
+    assert test_db.query(Assessment).count() == 0
+
+
+def test_import_dedup_and_overwrite(test_db, seeded_points):
+    bootstrap.ensure_monitor_mappings(test_db)
+    content = _xls_bytes()
+    import_file(test_db, filename="数据查询.xls", content=content, mode="skip", operator="tester")
+    # 同文件二次导入被拦截
+    from app.services.monitor_service import duplicate_batch, file_sha256
+    assert duplicate_batch(test_db, file_sha256(content)) is not None
+    # 强制覆盖：行数不变
+    import_file(test_db, filename="数据查询.xls", content=content, mode="overwrite", operator="tester", force=True)
+    assert test_db.query(MonitorReading).count() == 14
+
+
+def test_map_unmapped_reading(test_db, seeded_points):
+    bootstrap.ensure_monitor_mappings(test_db)
+    # 造一条无法自动映射的记录
+    r = MonitorReading(
+        batch_id=1, point_id=None, room_name="未来机房新点", temp_value=Decimal("19.00"),
+        heat_status="供暖", collect_time=datetime(2026, 11, 27, 9, 0, 0),
+        source_file="x.xls", is_mapped=False, created_by="test",
+    )
+    test_db.add(r)
+    test_db.commit()
+    result = map_unmapped_reading(test_db, r.id, "G01", "tester")
+    assert result.is_mapped and result.point_id is not None
+    # 已建立人工映射
+    m = test_db.query(MonitorMapping).filter(MonitorMapping.match_key == "未来机房新点").first()
+    assert m and m.point_no == "G01" and m.source == "manual"
+
+
+# ---------- 接口与权限测试 ----------
+
+
+@pytest.fixture
+def client(test_db):
+    app.dependency_overrides[get_db] = lambda: test_db
+    bootstrap.ensure_defaults(test_db)
+    bootstrap.ensure_monitor_mappings(test_db)
+    c = TestClient(app)
+    yield c
+    app.dependency_overrides.clear()
+
+
+def _token(client, username="admin", password="admin123"):
+    r = client.post("/api/v1/auth/login", json={"username": username, "password": password})
+    assert r.status_code == 200, r.text
+    return {"Authorization": "Bearer " + r.json()["access_token"]}
+
+
+def test_api_import_and_queries(client, seeded_points):
+    h = _token(client)
+    content = _xls_bytes()
+    r = client.post(
+        "/api/v1/monitoring/import",
+        files={"file": ("数据查询.xls", content, "application/vnd.ms-excel")},
+        data={"mode": "skip"},
+        headers=h,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["mapped_rows"] == 14
+    assert len(client.get("/api/v1/monitoring/readings", headers=h).json()) == 14
+    assert client.get("/api/v1/monitoring/unmapped", headers=h).json() == []
+    assert len(client.get("/api/v1/monitoring/mappings", headers=h).json()) >= 14
+    assert len(client.get("/api/v1/monitoring/batches", headers=h).json()) == 1
+
+    cmp = client.get("/api/v1/monitoring/compare?point_no=T01&day=2026-11-27", headers=h)
+    assert cmp.status_code == 200 and len(cmp.json()["platform"]) == 1
+    assert "仅供参考" in cmp.json()["note"]
+
+
+def test_api_mapping_permissions(client, seeded_points):
+    admin = _token(client, "admin")
+    party_b = _token(client, "party_b", "partyB123")
+    # 乙方可导入
+    content = _xls_bytes()
+    r = client.post(
+        "/api/v1/monitoring/import",
+        files={"file": ("数据查询.xls", content, "application/vnd.ms-excel")},
+        data={"mode": "skip"}, headers=party_b,
+    )
+    assert r.status_code == 200
+    # 乙方不可维护映射
+    r = client.post(
+        "/api/v1/monitoring/mappings",
+        json={"match_key": "X", "point_no": "T01", "enabled": True}, headers=party_b,
+    )
+    assert r.status_code == 403
+    # 管理员可维护映射
+    r = client.post(
+        "/api/v1/monitoring/mappings",
+        json={"match_key": "1-1-6层东餐厅", "point_no": "T13", "enabled": True}, headers=admin,
+    )
+    assert r.status_code == 200 and r.json()["source"] == "manual"
+
+
+def test_api_reject_duplicate_and_bad_mode(client, seeded_points):
+    h = _token(client)
+    content = _xls_bytes()
+    client.post(
+        "/api/v1/monitoring/import",
+        files={"file": ("数据查询.xls", content, "application/vnd.ms-excel")},
+        data={"mode": "skip"}, headers=h,
+    )
+    r = client.post(
+        "/api/v1/monitoring/import",
+        files={"file": ("数据查询.xls", content, "application/vnd.ms-excel")},
+        data={"mode": "skip"}, headers=h,
+    )
+    assert r.status_code == 400 and "已导入" in r.json()["detail"]
+    r = client.post(
+        "/api/v1/monitoring/import",
+        files={"file": ("bad.txt", b"x", "text/plain")},
+        data={"mode": "skip"}, headers=h,
+    )
+    assert r.status_code == 400

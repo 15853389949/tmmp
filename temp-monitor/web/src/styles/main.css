@@ -203,6 +203,9 @@ table.tbl tbody tr:hover { background: #f8fafc; }
 table.tbl tbody tr.row-active { background: #eff6ff; }
 table.tbl tbody tr.row-active td { color: #1e3a8a; }
 table.tbl td.num { font-variant-numeric: tabular-nums; text-align: right; }
+/* 平台参考列：浅色标注，区别于人工测温正式数据 */
+table.tbl .ref-col { color: var(--ink-3); background: #fafbfc; font-style: italic; }
+table.tbl tbody tr.row-active .ref-col { background: #e8f0fe; }
 .table-wrap { overflow-x: auto; }
 
 .tag { display: inline-block; padding: 2px 9px; border-radius: 20px; font-size: 12px; font-weight: 600; }

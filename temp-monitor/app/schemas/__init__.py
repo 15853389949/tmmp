@@ -54,3 +54,55 @@ class TaskOut(BaseModel):
     status: str
 
     model_config = {"from_attributes": True}
+
+
+# ---------- 平台监测（仅作参考/佐证，不进考核） ----------
+
+
+class MonitorMappingIn(BaseModel):
+    match_key: str = Field(min_length=1, description="房间名称原文或定位键如 B1-W")
+    point_no: str = Field(min_length=1, description="目标测点编号")
+    enabled: bool = Field(default=True)
+
+
+class MonitorMappingOut(BaseModel):
+    id: int
+    match_key: str
+    point_no: str
+    source: str
+    enabled: bool
+
+    model_config = {"from_attributes": True}
+
+
+class MonitorBatchOut(BaseModel):
+    id: int
+    file_name: str
+    total_rows: int
+    mapped_rows: int
+    unmapped_rows: int
+    error_rows: int
+    mode: str
+    created_by: str | None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class MonitorReadingOut(BaseModel):
+    id: int
+    batch_id: int
+    point_id: int | None
+    point_no: str = ""
+    room_name: str
+    temp_value: Decimal | None
+    heat_status: str | None
+    collect_time: datetime
+    source_file: str
+    is_mapped: bool
+
+    model_config = {"from_attributes": True}
+
+
+class MonitorMapIn(BaseModel):
+    point_no: str = Field(min_length=1, description="人工指定测点编号")

@@ -7,7 +7,10 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, CHAR, Date, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text
+from sqlalchemy import (
+    Boolean, CHAR, Date, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, CommonMixin
@@ -183,3 +186,57 @@ class User(Base, CommonMixin):
     role: Mapped[str] = mapped_column(String(16), index=True, comment="admin/party_a/party_b")
     status: Mapped[int] = mapped_column(Integer, default=1, comment="1启用 2停用")
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+# ---------------------------------------------------------------------------
+# 平台监测数据：仅作人工测温的参考/佐证，与考核/结算物理隔离（见联动设计文档第四章）
+# ---------------------------------------------------------------------------
+
+
+class MonitorBatch(Base, CommonMixin):
+    """平台监测导入批次。"""
+
+    __tablename__ = "biz_monitor_batch"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    file_name: Mapped[str] = mapped_column(String(200))
+    file_hash: Mapped[str] = mapped_column(String(64), index=True, comment="文件SHA256，防重复导入")
+    total_rows: Mapped[int] = mapped_column(Integer, default=0)
+    mapped_rows: Mapped[int] = mapped_column(Integer, default=0)
+    unmapped_rows: Mapped[int] = mapped_column(Integer, default=0)
+    error_rows: Mapped[int] = mapped_column(Integer, default=0)
+    mode: Mapped[str] = mapped_column(String(16), comment="skip 跳过 / overwrite 覆盖")
+
+
+class MonitorReading(Base, CommonMixin):
+    """平台监测明细（房间名称+室内温度+供暖状态+采集时间）。"""
+
+    __tablename__ = "biz_monitor_reading"
+    __table_args__ = (
+        UniqueConstraint("point_id", "collect_time", name="uq_monitor_point_time"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("biz_monitor_batch.id"), index=True)
+    point_id: Mapped[int | None] = mapped_column(
+        ForeignKey("biz_point.id"), index=True, nullable=True, comment="未匹配时为空"
+    )
+    room_name: Mapped[str] = mapped_column(String(200), comment="平台房间名称原文")
+    temp_value: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    heat_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    collect_time: Mapped[datetime] = mapped_column(DateTime, index=True)
+    raw_row: Mapped[dict | None] = mapped_column(JSON, nullable=True, comment="原始行数据，便于回溯")
+    source_file: Mapped[str] = mapped_column(String(200))
+    is_mapped: Mapped[bool] = mapped_column(Boolean, default=True, comment="是否已成功映射测点")
+
+
+class MonitorMapping(Base, CommonMixin):
+    """房间名称/定位键 → 测点映射（manual 优先于 auto）。"""
+
+    __tablename__ = "biz_monitor_mapping"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    match_key: Mapped[str] = mapped_column(String(64), unique=True, index=True, comment="房间名原文或定位键如 B1-W")
+    point_no: Mapped[str] = mapped_column(String(16))
+    source: Mapped[str] = mapped_column(String(16), default="auto", comment="auto 自动 / manual 人工")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)

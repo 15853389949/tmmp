@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h1>测温录入</h1>
-        <p>数据来自双方现场共同测温。可逐点录入，或下载模板填写后批量导入（Excel / CSV）。</p>
+        <p>数据来自双方现场共同测温。可逐点录入，或下载模板填写后批量导入（Excel / CSV）。平台数据仅供参考，不参与达标率与结算。</p>
       </div>
       <button class="btn" @click="downloadTemplate">下载导入模板</button>
     </div>
@@ -88,7 +88,7 @@
       <div v-else class="table-wrap">
         <table class="tbl">
           <thead>
-            <tr><th>测点</th><th>测温时间</th><th>次序</th><th class="num">温度</th><th>符合性</th><th>达标</th><th>营业时段</th></tr>
+            <tr><th>测点</th><th>测温时间</th><th>次序</th><th class="num">温度</th><th>符合性</th><th>达标</th><th>营业时段</th><th class="num ref-col">平台参考温度</th></tr>
           </thead>
           <tbody>
             <tr
@@ -109,6 +109,7 @@
                 <span v-else class="tag gray">—</span>
               </td>
               <td><span class="tag" :class="r.in_business_hour ? 'info' : 'gray'">{{ r.in_business_hour ? '是' : '否' }}</span></td>
+              <td class="num ref-col">{{ referenceTemp(r) }}</td>
             </tr>
           </tbody>
         </table>
@@ -121,7 +122,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { pointsApi, readingsApi, assessmentsApi } from '@/api'
+import { pointsApi, readingsApi, assessmentsApi, monitoringApi } from '@/api'
 import { useToastStore } from '@/stores/toast'
 import ActionToolbar from '@/components/ActionToolbar.vue'
 import type { ToolbarAction } from '@/components/action-toolbar'
@@ -134,6 +135,7 @@ interface Reading { id: number; point_no: string; measure_time: string; measure_
 const points = ref<Point[]>([])
 const tasks = ref<Task[]>([])
 const readings = ref<Reading[]>([])
+const monitorReadings = ref<{ point_no: string; collect_time: string; temp_value: string | null }[]>([])
 const selectedTaskId = ref<number | undefined>(undefined)
 const loading = ref(true)
 const submitting = ref(false)
@@ -171,11 +173,28 @@ function onToolbarAction(key: string) {
 }
 
 async function loadAll() {
-  const [p, t] = await Promise.all([pointsApi.list(), assessmentsApi.listTasks()])
+  const [p, t, m] = await Promise.all([
+    pointsApi.list(), assessmentsApi.listTasks(), monitoringApi.readings({ limit: 2000 }),
+  ])
   points.value = p.data
   tasks.value = t.data
+  monitorReadings.value = m.data
   if (points.value.length && !single.point_no) single.point_no = points.value[0].point_no
   await loadReadings()
+}
+
+/** 平台参考温度：同测点、采集时间与测温时间最接近的一条（仅展示，不参与判定）。 */
+function referenceTemp(r: Reading): string {
+  if (!monitorReadings.value.length) return '—'
+  const t = new Date(r.measure_time.replace(' ', 'T')).getTime()
+  let best: { temp_value: string | null; diff: number } | null = null
+  for (const m of monitorReadings.value) {
+    if (m.point_no !== r.point_no || !m.temp_value) continue
+    const diff = Math.abs(new Date(m.collect_time.replace(' ', 'T')).getTime() - t)
+    if (!best || diff < best.diff) best = { temp_value: m.temp_value, diff }
+  }
+  // 只展示 12 小时内的参考值，避免跨期误配
+  return best && best.diff <= 12 * 3600 * 1000 ? (best.temp_value ?? '—') : '—'
 }
 
 async function loadReadings() {

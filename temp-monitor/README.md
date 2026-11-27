@@ -2,9 +2,9 @@
 
 淄博商厦总店冷热联供项目。本地 Web 应用：Vue 3 前端 + Python FastAPI 后端 + SQLite。
 
-**本项目仅本地运行，不含移动端。甲方无能源管控平台，所有测温数据来自人工录入或 Excel/CSV 批量导入；签字件以扫描件形式存于本地目录。**
+**本项目仅本地运行，不含移动端。考核用测温数据来自人工录入或 Excel/CSV 批量导入；签字件以扫描件形式存于本地目录。网上测温平台导出的数据仅作参考/佐证，不参与达标率、考核与结算。**
 
-程序启动后浏览器打开登录页，用本地账号登录后即可办理业务：测点档案、测温录入、月度考核、结算管理、历史报表、附件管理。
+程序启动后浏览器打开登录页，用本地账号登录后即可办理业务：测点档案、测温录入、月度考核、结算管理、平台监测、历史报表、附件管理。
 
 业务规则依据《温度监测管理平台开发文档》，所有规则实现在 `app/core/`，与 Web 框架解耦，可独立测试；规则标注【规则】不可变更，技术实现标注【设计】可调整。
 
@@ -49,7 +49,7 @@ npm run build                    # 构建到 web/dist/，由后端托管
 cd E:/TMMP/temp-monitor
 PY=.venv/Scripts/python.exe    # Windows；脚本探测用的也是这个解释器
 
-# 运行测试（44 个：规则引擎/服务层/导入解析/端到端闭环）
+# 运行测试（77 个：规则引擎/服务层/导入解析/平台监测/端到端闭环）
 $PY -m pytest -q
 
 # 启动服务
@@ -67,7 +67,7 @@ python -m venv .venv
 .venv/Scripts/python.exe -m pip install "fastapi>=0.110" "uvicorn[standard]>=0.27" \
   "pydantic>=2.6" "pydantic-settings>=2.2" "SQLAlchemy>=2.0" "PyMySQL>=1.1" \
   "python-jose[cryptography]>=3.3" "passlib[bcrypt]>=1.7" "python-multipart>=0.0.9" \
-  openpyxl "pytest>=8.0" "httpx>=0.27" "alembic>=1.13" -i https://pypi.org/simple
+  openpyxl "xlrd>=2.0" "pytest>=8.0" "httpx>=0.27" "alembic>=1.13" -i https://pypi.org/simple
 ```
 
 首次启动会自动建表并写入 3 个本地账号（密码见 `.env.example`，可在 `.env` 覆盖）：
@@ -90,22 +90,35 @@ python -m venv .venv
 
 导入表头（中文/英文均可）：`测点编号/point_no`、`测温时间/measure_time`、`测温次序/measure_seq`、`温度/temp_value`、`符合性/compliance`。空间测点填温度，供回水测点填「符合/异常」。
 
+## 平台监测数据（仅供参考/佐证）
+
+网上测温平台导出的室温数据可导入本地作人工测温的参考，与考核结算**物理隔离**。
+
+1. 在「平台监测」页上传平台导出的 `.xls/.xlsx/.csv` 原文件（无需改表头），可下载导入说明；
+2. 系统按"房间名称 + 楼层东/西方位"自动映射到 T01–T14（如 `1-1-2层东HOPESHOW` → T05），映射可在页面维护，人工映射优先于自动映射；
+3. 无法识别的房间进入「待映射」列表，人工指定测点后自动建立映射；G01/G02 待平台补充数据后可按房间名精确映射；
+4. 重复文件默认拦截，按"测点+采集时间"去重（跳过/覆盖可选）；
+5. 测温录入与月度考核明细中会显示浅色的「平台参考温度」列（按测点+相近时间匹配），仅展示不参与判定。
+
+数据落在独立表 `biz_monitor_batch / biz_monitor_reading / biz_monitor_mapping`，不写入人工测温表、考核明细与结算表。解析 `.xls` 依赖 `xlrd`（已纳入依赖清单）。详细设计见 `../docs/平台监测数据联动开发设计文档.docx`。
+
 ## 目录结构
 
 ```
 app/
   core/          规则引擎（rules/calculator/money/security）—— 纯标准库+JWT
-  models/        12 张 ORM 表（无自动采集/双轨表）
+  models/        15 张 ORM 表（含 3 张平台监测表，与考核结算隔离）
   schemas/       Pydantic 请求/响应模型
   api/v1/        API 路由（auth/points/calculation/assessments/readings/
-                settlements/reports/attachments）
+                settlements/reports/attachments/monitoring）
   services/      业务服务层（assessment/settlement/importer/
+                monitor_importer/monitor_mapping/monitor_service/
                 attachment/audit/bootstrap）
   api/deps.py    本地鉴权与角色校验
   middleware.py  HTTP 审计中间件（写操作留痕）
   config.py/database.py/main.py
 web/             Vue 3 前端源码（Vite/TS/Router/Pinia）
-  src/views/     登录页 + 6 个业务页面
+  src/views/     登录页 + 7 个业务页面（含平台监测）
   src/api/       Axios 封装（JWT 注入/401 拦截）+ 端点定义
   src/stores/    鉴权状态
   dist/          构建产物（由 FastAPI 托管，npm run build 生成）
@@ -124,16 +137,17 @@ storage/         本地附件目录（签字件/发票/账单，运行时自动�
 | STORAGE_DIR | ./storage | 本地附件根目录 |
 | SECRET_KEY | change-me-in-production | JWT 签名密钥，建议修改 |
 
-## API 一览（28 个端点）
+## API 一览（38 个端点）
 
 | 分组 | 前缀 | 主要功能 |
 |------|------|----------|
 | 本地账号 | /auth | 登录、当前用户 |
-| 测点档案 | /points | 测点列表、新增、编辑保存（编号不可变，变更留痕） |
+| 测点档案 | /points | 测点列表、新增、编辑保存、删除（编号不可变，变更留痕） |
 | 规则计算 | /calculation | 考核服务费试算、电费试算 |
-| 月度考核 | /assessments | 任务生成、48 条明细、汇总 |
-| 测温录入 | /readings | 单条录入、批量录入、Excel/CSV 导入、模板下载、记录查询 |
+| 月度考核 | /assessments | 任务生成、48 条明细、汇总、编辑保存、删除 |
+| 测温录入 | /readings | 单条录入、批量录入、Excel/CSV 导入、模板下载、记录增删改 |
 | 结算单 | /settlements | 服务费/电费生成、状态流转、锁定 |
+| 平台监测 | /monitoring | 文件导入、批次/明细/待映射/映射查询、映射维护、比对参考 |
 | 历史报表 | /reports | 考核/结算档案、测点变更、审计日志、CSV 导出 |
 | 附件 | /attachments | 上传、下载、SHA256 哈希校验 |
 
@@ -161,4 +175,5 @@ storage/         本地附件目录（签字件/发票/账单，运行时自动�
 - [x] 端到端集成测试（Excel 导入驱动的完整业务闭环）
 - [x] Vue 3 前端：登录页 + 工作台 + 测点/测温/考核/结算/报表/附件 6 大业务页面
 - [x] 前端由 FastAPI 托管，启动即登录页，登录后按角色办理业务
-- [x] 全量测试 49 个通过（规则/服务/导入/端到端/路由）
+- [x] 平台监测数据联动：三张隔离表 + 文件导入(xls/xlsx/csv) + 房间测点映射 + 趋势图与参考列
+- [x] 全量测试 77 个通过（规则/服务/导入/平台监测/端到端/路由）

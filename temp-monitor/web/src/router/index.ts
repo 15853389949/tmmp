@@ -19,6 +19,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'readings', name: 'readings', component: () => import('@/views/ReadingsView.vue'), meta: { title: '测温录入' } },
       { path: 'assessments', name: 'assessments', component: () => import('@/views/AssessmentsView.vue'), meta: { title: '月度考核' } },
       { path: 'settlements', name: 'settlements', component: () => import('@/views/SettlementsView.vue'), meta: { title: '结算管理' } },
+      { path: 'monitoring', name: 'monitoring', component: () => import('@/views/MonitoringView.vue'), meta: { title: '平台监测' } },
       { path: 'reports', name: 'reports', component: () => import('@/views/ReportsView.vue'), meta: { title: '历史报表' } },
       { path: 'attachments', name: 'attachments', component: () => import('@/views/AttachmentsView.vue'), meta: { title: '附件管理' } },
     ],

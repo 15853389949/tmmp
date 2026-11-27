@@ -97,6 +97,30 @@ export const reportsApi = {
   exportUrl: () => '/api/v1/reports/export/assessments.csv',
 }
 
+export const monitoringApi = {
+  batches: () => http.get('/monitoring/batches'),
+  readings: (params?: { point_no?: string; start?: string; end?: string; mapped?: boolean; limit?: number }) =>
+    http.get('/monitoring/readings', { params: params || {} }),
+  unmapped: () => http.get('/monitoring/unmapped'),
+  mappings: () => http.get('/monitoring/mappings'),
+  upsertMapping: (payload: { match_key: string; point_no: string; enabled: boolean }) =>
+    http.post('/monitoring/mappings', payload),
+  removeMapping: (id: number) => http.delete(`/monitoring/mappings/${id}`),
+  mapReading: (id: number, point_no: string) =>
+    http.post(`/monitoring/readings/${id}/map`, { point_no }),
+  import: (file: File, mode: 'skip' | 'overwrite', force: boolean) => {
+    const form = new FormData()
+    form.append('file', file)
+    return http.post('/monitoring/import', form, {
+      params: { mode, force },
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
+  compare: (point_no: string, day: string) =>
+    http.get('/monitoring/compare', { params: { point_no, day } }),
+  templateUrl: () => '/api/v1/monitoring/template',
+}
+
 export const attachmentsApi = {
   upload: (bizType: string, bizId: number, file: File) => {
     const form = new FormData()

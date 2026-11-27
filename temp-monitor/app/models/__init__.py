@@ -5,6 +5,9 @@ from .entities import (
     AssessmentItem,
     Attachment,
     AuditLog,
+    MonitorBatch,
+    MonitorMapping,
+    MonitorReading,
     Point,
     PointVersion,
     PowerSettlement,
@@ -28,4 +31,7 @@ __all__ = [
     "AuditLog",
     "Attachment",
     "User",
+    "MonitorBatch",
+    "MonitorReading",
+    "MonitorMapping",
 ]

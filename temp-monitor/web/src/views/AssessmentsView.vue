@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h1>月度考核</h1>
-        <p>每月固定 3 次现场测温、共 48 条明细；达标率与扣费依据开发文档规则自动核算。</p>
+        <p>每月固定 3 次现场测温、共 48 条明细；达标率与扣费依据开发文档规则自动核算。平台数据仅供参考，不参与达标率与结算。</p>
       </div>
     </div>
 
@@ -92,7 +92,7 @@
       <div class="table-wrap">
         <table class="tbl">
           <thead>
-            <tr><th>测点</th><th>位置</th><th>次序</th><th>达标判定</th><th>判定依据</th></tr>
+            <tr><th>测点</th><th>位置</th><th>次序</th><th>达标判定</th><th>判定依据</th><th class="num ref-col">平台参考温度</th></tr>
           </thead>
           <tbody>
             <tr v-for="(it, i) in items" :key="i">
@@ -105,6 +105,7 @@
                 <span v-else class="tag gray">未测温</span>
               </td>
               <td class="small muted">{{ it.judge_basis || '—' }}</td>
+              <td class="num ref-col">{{ itemRefTemp(it) }}</td>
             </tr>
           </tbody>
         </table>
@@ -115,7 +116,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { assessmentsApi } from '@/api'
+import { assessmentsApi, monitoringApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
 import ActionToolbar from '@/components/ActionToolbar.vue'
@@ -128,6 +129,7 @@ interface Item { point_no: string; floor: string; location: string; measure_seq:
 const auth = useAuthStore()
 const tasks = ref<Task[]>([])
 const items = ref<Item[]>([])
+const monitorReadings = ref<{ point_no: string; collect_time: string; temp_value: string | null }[]>([])
 const detailTask = ref<Task | null>(null)
 const loading = ref(true)
 const creating = ref(false)
@@ -184,10 +186,29 @@ const createForm = reactive({
   dates: ['', '', ''] as string[],
 })
 
+/** 考核明细的平台参考温度：按测点 + 该次序测温日期匹配（仅展示，不参与判定）。 */
+function itemRefTemp(it: Item): string {
+  const day = detailTask.value?.measure_dates?.[it.measure_seq - 1]
+  if (!day || !monitorReadings.value.length) return '—'
+  const target = new Date(`${day}T10:00:00`).getTime()
+  let best: { temp: string | null; diff: number } | null = null
+  for (const m of monitorReadings.value) {
+    if (m.point_no !== it.point_no || !m.temp_value) continue
+    if (!m.collect_time.startsWith(day)) continue
+    const diff = Math.abs(new Date(m.collect_time.replace(' ', 'T')).getTime() - target)
+    if (!best || diff < best.diff) best = { temp: m.temp_value, diff }
+  }
+  return best ? (best.temp ?? '—') : '—'
+}
+
 async function load() {
   loading.value = true
   try {
-    tasks.value = (await assessmentsApi.listTasks()).data
+    const [t, m] = await Promise.all([
+      assessmentsApi.listTasks(), monitoringApi.readings({ limit: 2000 }),
+    ])
+    tasks.value = t.data
+    monitorReadings.value = m.data
     if (selectedId.value && !tasks.value.some((t) => t.id === selectedId.value)) {
       selectedId.value = null
       detailTask.value = null

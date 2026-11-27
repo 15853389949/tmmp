@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.core.rules import UserRole
 from app.core.security import hash_password
-from app.models import SysConfig, User
+from app.models import MonitorMapping, SysConfig, User
 
 
 def _ensure_user(db: Session, username: str, role: str, real_name: str, password: str) -> None:
@@ -24,6 +24,36 @@ def _ensure_user(db: Session, username: str, role: str, real_name: str, password
             created_by="system",
         )
     )
+
+
+# 平台监测默认映射：定位键 → 测点编号（与设计文档第三章一致）。
+# 仅作种子，用户可在页面维护（manual 覆盖 auto）。
+DEFAULT_MONITOR_MAPPINGS: dict[str, str] = {
+    "B1-E": "T01", "B1-W": "T02",
+    "1F-E": "T03", "1F-W": "T04",
+    "2F-E": "T05", "2F-W": "T06",
+    "3F-E": "T07", "3F-W": "T08",
+    "4F-E": "T09", "4F-W": "T10",
+    "5F-E": "T11", "5F-W": "T12",
+    "6F-E": "T13", "6F-W": "T14",
+}
+
+
+def ensure_monitor_mappings(db: Session) -> None:
+    """幂等写入平台监测默认映射种子（不覆盖用户已有映射）。"""
+    for key, point_no in DEFAULT_MONITOR_MAPPINGS.items():
+        exists = db.query(MonitorMapping).filter(MonitorMapping.match_key == key).first()
+        if exists is None:
+            db.add(
+                MonitorMapping(
+                    match_key=key,
+                    point_no=point_no,
+                    source="auto",
+                    enabled=True,
+                    created_by="system",
+                )
+            )
+    db.commit()
 
 
 def ensure_defaults(db: Session) -> None:
@@ -67,3 +97,4 @@ def ensure_defaults(db: Session) -> None:
                 )
             )
     db.commit()
+    ensure_monitor_mappings(db)

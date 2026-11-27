@@ -15,6 +15,7 @@ from .api.v1.assessments import router as assessments_router
 from .api.v1.attachments import router as attachments_router
 from .api.v1.auth import router as auth_router
 from .api.v1.calculation import router as calculation_router
+from .api.v1.monitoring import router as monitoring_router
 from .api.v1.points import router as points_router
 from .api.v1.readings import router as readings_router
 from .api.v1.reports import router as reports_router
@@ -58,6 +59,9 @@ app.include_router(
     attachments_router, prefix=f"{settings.api_prefix}/attachments", tags=["附件"]
 )
 app.include_router(reports_router, prefix=f"{settings.api_prefix}/reports", tags=["历史档案与报表"])
+app.include_router(
+    monitoring_router, prefix=f"{settings.api_prefix}/monitoring", tags=["平台监测(仅供参考)"]
+)
 
 
 # ---------- 前端静态资源托管 ----------
