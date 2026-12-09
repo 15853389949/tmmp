@@ -45,7 +45,7 @@
       <ActionToolbar class="mt-14" :actions="serviceToolbarActions" @action="onServiceAction" />
       <div class="table-wrap">
         <table class="tbl">
-          <thead><tr><th>月份</th><th class="num">达标率</th><th class="num">扣费率</th><th class="num">应付金额</th><th>状态</th><th>签字件</th></tr></thead>
+          <thead><tr><th scope="col">月份</th><th scope="col" class="num">达标率</th><th scope="col" class="num">扣费率</th><th scope="col" class="num">应付金额</th><th scope="col">状态</th><th scope="col">签字件</th></tr></thead>
           <tbody>
             <tr
               v-for="s in serviceList"
@@ -68,7 +68,10 @@
             </tr>
           </tbody>
         </table>
-        <div v-if="!serviceList.length" class="empty">暂无服务费结算单</div>
+        <div v-if="!serviceList.length" class="empty">
+          暂无服务费结算单<br />
+          <span class="muted small">在上方填写结算月份后点击「生成结算单」</span>
+        </div>
       </div>
     </div>
 
@@ -88,7 +91,7 @@
       <ActionToolbar class="mt-14" :actions="powerToolbarActions" @action="onPowerAction" />
       <div class="table-wrap">
         <table class="tbl">
-          <thead><tr><th>月份</th><th class="num">用电量</th><th class="num">乙方电价</th><th class="num">应付金额</th><th>账单号</th><th>状态</th></tr></thead>
+          <thead><tr><th scope="col">月份</th><th scope="col" class="num">用电量</th><th scope="col" class="num">乙方电价</th><th scope="col" class="num">应付金额</th><th scope="col">账单号</th><th scope="col">状态</th></tr></thead>
           <tbody>
             <tr
               v-for="p in powerList"

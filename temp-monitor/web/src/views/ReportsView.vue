@@ -10,10 +10,10 @@
 
     <div class="card card-pad">
       <h3 class="card-title">历史考核档案</h3>
-      <div v-if="loading" class="loading">加载中…</div>
+      <SkeletonTable v-if="loading" :rows="5" :cols="6" label="考核档案加载中" />
       <div v-else class="table-wrap">
         <table class="tbl">
-          <thead><tr><th>月份</th><th>供能季</th><th class="num">达标</th><th class="num">达标率</th><th>状态</th><th>测温日期</th></tr></thead>
+          <thead><tr><th scope="col">月份</th><th scope="col">供能季</th><th scope="col" class="num">达标</th><th scope="col" class="num">达标率</th><th scope="col">状态</th><th scope="col">测温日期</th></tr></thead>
           <tbody>
             <tr v-for="a in assessments" :key="a.month">
               <td><b>{{ a.month }}</b></td>
@@ -36,7 +36,7 @@
           <h4 class="sub-title">服务费</h4>
           <div class="table-wrap">
             <table class="tbl">
-              <thead><tr><th>月份</th><th class="num">达标率</th><th class="num">扣费率</th><th class="num">应付</th><th>状态</th></tr></thead>
+              <thead><tr><th scope="col">月份</th><th scope="col" class="num">达标率</th><th scope="col" class="num">扣费率</th><th scope="col" class="num">应付</th><th scope="col">状态</th></tr></thead>
               <tbody>
                 <tr v-for="s in settlements?.service || []" :key="s.month">
                   <td>{{ s.month }}</td><td class="num">{{ s.pass_rate }}%</td>
@@ -51,7 +51,7 @@
           <h4 class="sub-title">转供电费</h4>
           <div class="table-wrap">
             <table class="tbl">
-              <thead><tr><th>月份</th><th class="num">用电量</th><th class="num">乙方电价</th><th class="num">应付</th><th>状态</th></tr></thead>
+              <thead><tr><th scope="col">月份</th><th scope="col" class="num">用电量</th><th scope="col" class="num">乙方电价</th><th scope="col" class="num">应付</th><th scope="col">状态</th></tr></thead>
               <tbody>
                 <tr v-for="p in settlements?.power || []" :key="p.month">
                   <td>{{ p.month }}</td><td class="num">{{ p.power_usage }}</td>
@@ -69,7 +69,7 @@
       <h3 class="card-title">测点变更历史</h3>
       <div class="table-wrap">
         <table class="tbl">
-          <thead><tr><th>测点ID</th><th>版本</th><th>生效日期</th><th>变更类型</th><th>原因</th><th>复核季度</th></tr></thead>
+          <thead><tr><th scope="col">测点ID</th><th scope="col">版本</th><th scope="col">生效日期</th><th scope="col">变更类型</th><th scope="col">原因</th><th scope="col">复核季度</th></tr></thead>
           <tbody>
             <tr v-for="(v, i) in pointVersions" :key="i">
               <td>{{ v.point_id }}</td><td>v{{ v.version_no }}</td><td>{{ v.effective_date }}</td>
@@ -89,7 +89,7 @@
       </div>
       <div class="table-wrap">
         <table class="tbl">
-          <thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>详情</th></tr></thead>
+          <thead><tr><th scope="col">时间</th><th scope="col">操作人</th><th scope="col">动作</th><th scope="col">对象</th><th scope="col">详情</th></tr></thead>
           <tbody>
             <tr v-for="(log, i) in auditLogs" :key="i">
               <td class="small">{{ formatTime(log.operate_time) }}</td>
@@ -108,6 +108,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { reportsApi } from '@/api'
+import SkeletonTable from '@/components/SkeletonTable.vue'
 import { useAuthStore } from '@/stores/auth'
 import { rateTag, formatTime } from '@/utils/format'
 

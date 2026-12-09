@@ -39,11 +39,11 @@
     <div class="card card-pad">
       <h3 class="card-title">测点列表（{{ points.length }}）</h3>
       <ActionToolbar :actions="toolbarActions" @action="onToolbarAction" />
-      <div v-if="loading" class="loading">加载中…</div>
+      <SkeletonTable v-if="loading" :rows="6" :cols="5" label="测点档案加载中" />
       <div v-else class="table-wrap">
         <table class="tbl">
           <thead>
-            <tr><th>测点编号</th><th>楼层/区域</th><th>具体位置</th><th>类型</th><th>状态</th></tr>
+            <tr><th scope="col">测点编号</th><th scope="col">楼层/区域</th><th scope="col">具体位置</th><th scope="col">类型</th><th scope="col">状态</th></tr>
           </thead>
           <tbody>
             <tr
@@ -70,7 +70,10 @@
             </tr>
           </tbody>
         </table>
-        <div v-if="!points.length" class="empty">暂无测点数据</div>
+        <div v-if="!points.length" class="empty">
+          暂无测点数据<br />
+          <span class="muted small">点击工具栏「新增」建立测点档案，空间测点填温度、供回水测点填符合性</span>
+        </div>
       </div>
     </div>
   </div>
@@ -81,7 +84,9 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { pointsApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
+import { useConfirmStore } from '@/stores/confirm'
 import ActionToolbar from '@/components/ActionToolbar.vue'
+import SkeletonTable from '@/components/SkeletonTable.vue'
 import type { ToolbarAction } from '@/components/action-toolbar'
 
 interface Point { id: number; point_no: string; floor: string; location: string; point_type: string; status: number }
@@ -93,6 +98,7 @@ const submitting = ref(false)
 const formError = ref('')
 const auth = useAuthStore()
 const toast = useToastStore()
+const confirm = useConfirmStore()
 const form = reactive({ point_no: '', floor: '', location: '', point_type: 'spatial' })
 const selectedId = ref<number | null>(null)
 const deletingId = ref<number | null>(null)
@@ -131,7 +137,13 @@ async function load() {
 }
 
 async function onDelete(p: Point) {
-  if (!window.confirm(`确定删除测点 ${p.point_no}（${p.floor} ${p.location}）吗？历史测温与考核记录仍可按原编号追溯。`)) return
+  const ok = await confirm.ask({
+    title: '删除测点',
+    message: `确定删除测点 ${p.point_no}（${p.floor} ${p.location}）吗？历史测温与考核记录仍可按原编号追溯。`,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!ok) return
   deletingId.value = p.id
   try {
     await pointsApi.remove(p.id)

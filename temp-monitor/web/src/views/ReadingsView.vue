@@ -90,11 +90,11 @@
     <div class="card card-pad ledger">
       <h3 class="card-title">测温记录（{{ filteredReadings.length }}）</h3>
       <ActionToolbar :actions="toolbarActions" @action="onToolbarAction" />
-      <div v-if="loading" class="loading">加载中…</div>
+      <SkeletonTable v-if="loading" :rows="5" :cols="8" label="测温记录加载中" />
       <div v-else class="table-wrap">
         <table class="tbl">
           <thead>
-            <tr><th>测点</th><th>测温时间</th><th>次序</th><th class="num">温度</th><th>符合性</th><th>达标</th><th>营业时段</th><th class="num ref-col">平台参考温度</th></tr>
+            <tr><th scope="col">测点</th><th scope="col">测温时间</th><th scope="col">次序</th><th scope="col" class="num">温度</th><th scope="col">符合性</th><th scope="col">达标</th><th scope="col">营业时段</th><th scope="col" class="num ref-col">平台参考温度</th></tr>
           </thead>
           <tbody>
             <tr
@@ -124,7 +124,10 @@
             </tr>
           </tbody>
         </table>
-        <div v-if="!filteredReadings.length" class="empty">暂无测温记录</div>
+        <div v-if="!filteredReadings.length" class="empty">
+          暂无测温记录<br />
+          <span class="muted small">在上方选择考核任务后逐条录入，或用「批量导入」一次性导入 Excel / CSV</span>
+        </div>
         <p v-if="filteredReadings.length > 200" class="muted small">仅显示前 200 条，共 {{ filteredReadings.length }} 条。</p>
       </div>
     </div>
@@ -135,8 +138,10 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { pointsApi, readingsApi, assessmentsApi, monitoringApi } from '@/api'
 import { useToastStore } from '@/stores/toast'
+import { useConfirmStore } from '@/stores/confirm'
 import ActionToolbar from '@/components/ActionToolbar.vue'
 import ConditionBar from '@/components/ConditionBar.vue'
+import SkeletonTable from '@/components/SkeletonTable.vue'
 import type { ToolbarAction } from '@/components/action-toolbar'
 import { formatTime } from '@/utils/format'
 
@@ -156,6 +161,7 @@ const editingId = ref<number | null>(null)
 const selectedId = ref<number | null>(null)
 const deletingId = ref<number | null>(null)
 const toast = useToastStore()
+const confirm = useConfirmStore()
 const importResult = ref<{ imported: number; failed: number; errors: string[]; season: string } | null>(null)
 const importFile = ref<File | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -301,7 +307,13 @@ function cancelEdit() {
 }
 
 async function onDeleteReading(r: Reading) {
-  if (!window.confirm(`确定删除 ${r.point_no} 在 ${formatTime(r.measure_time)} 的测温记录吗？`)) return
+  const ok = await confirm.ask({
+    title: '删除测温记录',
+    message: `确定删除 ${r.point_no} 在 ${formatTime(r.measure_time)} 的测温记录吗？删除后不可恢复。`,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!ok) return
   deletingId.value = r.id
   try {
     await readingsApi.remove(r.id)

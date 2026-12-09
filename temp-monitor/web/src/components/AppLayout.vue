@@ -60,6 +60,7 @@
       <main class="content"><RouterView /></main>
     </div>
     <ToastHost />
+    <ConfirmDialog />
   </div>
 </template>
 
@@ -68,6 +69,7 @@ import { computed } from 'vue'
 import { useRoute, useRouter, RouterLink, RouterView } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import ToastHost from '@/components/ToastHost.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 
 const route = useRoute()
 const router = useRouter()

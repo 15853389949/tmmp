@@ -51,11 +51,11 @@
     <div class="card card-pad ledger">
       <h3 class="card-title">考核任务列表</h3>
       <ActionToolbar :actions="toolbarActions" @action="onToolbarAction" />
-      <div v-if="loading" class="loading">加载中…</div>
+      <SkeletonTable v-if="loading" :rows="4" :cols="5" label="考核任务加载中" />
       <div v-else class="table-wrap">
         <table class="tbl">
           <thead>
-            <tr><th>月份</th><th>供能季</th><th class="num">达标/总数</th><th class="num">达标率</th><th>状态</th></tr>
+            <tr><th scope="col">月份</th><th scope="col">供能季</th><th scope="col" class="num">达标/总数</th><th scope="col" class="num">达标率</th><th scope="col">状态</th></tr>
           </thead>
           <tbody>
             <tr
@@ -90,7 +90,7 @@
       <div class="table-wrap">
         <table class="tbl">
           <thead>
-            <tr><th>测点</th><th>位置</th><th>次序</th><th>达标判定</th><th>判定依据</th><th class="num ref-col">平台参考温度</th></tr>
+            <tr><th scope="col">测点</th><th scope="col">位置</th><th scope="col">次序</th><th scope="col">达标判定</th><th scope="col">判定依据</th><th scope="col" class="num ref-col">平台参考温度</th></tr>
           </thead>
           <tbody>
             <tr v-for="(it, i) in items" :key="i">
@@ -117,8 +117,10 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { assessmentsApi, monitoringApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
+import { useConfirmStore } from '@/stores/confirm'
 import ActionToolbar from '@/components/ActionToolbar.vue'
 import ConditionBar from '@/components/ConditionBar.vue'
+import SkeletonTable from '@/components/SkeletonTable.vue'
 import type { ToolbarAction } from '@/components/action-toolbar'
 import { rateTag, statusTag, currentMonth } from '@/utils/format'
 
@@ -143,6 +145,7 @@ const unsealReason = ref('')
 const unsealing = ref(false)
 const unsealError = ref('')
 const toast = useToastStore()
+const confirm = useConfirmStore()
 const selectedTask = computed(() => tasks.value.find((t) => t.id === selectedId.value) ?? null)
 const canConfirm = computed(() => auth.isAdmin || auth.isPartyA)
 const activeSeason = computed<'heating' | 'cooling'>(() => {
@@ -283,7 +286,12 @@ function onUnsealSelected() {
 }
 
 async function onLock(t: Task) {
-  if (!window.confirm(`锁定 ${t.month} 考核任务？锁定后达标率与测温记录将冻结，不可再修改。`)) return
+  const ok = await confirm.ask({
+    title: '签字锁定任务',
+    message: `锁定 ${t.month} 考核任务？锁定后达标率与测温记录将冻结，不可再修改。`,
+    confirmText: '确认锁定',
+  })
+  if (!ok) return
   lockingId.value = t.id
   try {
     const { data } = await assessmentsApi.lock(t.id)
@@ -317,7 +325,13 @@ async function onUnseal() {
 }
 
 async function onDelete(t: Task) {
-  if (!window.confirm(`确定撤销 ${t.month} 考核任务吗？仅空任务可撤销。`)) return
+  const ok = await confirm.ask({
+    title: '撤销考核任务',
+    message: `确定撤销 ${t.month} 考核任务吗？仅空任务可撤销。`,
+    confirmText: '撤销',
+    danger: true,
+  })
+  if (!ok) return
   deletingId.value = t.id
   try {
     await assessmentsApi.removeTask(t.id)

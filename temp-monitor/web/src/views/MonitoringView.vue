@@ -43,7 +43,7 @@
       <div v-if="!batches.length" class="empty">暂无导入记录</div>
       <div v-else class="table-wrap">
         <table class="tbl">
-          <thead><tr><th>文件</th><th>导入时间</th><th class="num">总行</th><th class="num">映射</th><th class="num">待映射</th><th class="num">错误</th><th>模式</th><th>操作人</th></tr></thead>
+          <thead><tr><th scope="col">文件</th><th scope="col">导入时间</th><th scope="col" class="num">总行</th><th scope="col" class="num">映射</th><th scope="col" class="num">待映射</th><th scope="col" class="num">错误</th><th scope="col">模式</th><th scope="col">操作人</th></tr></thead>
           <tbody>
             <tr v-for="b in batches" :key="b.id">
               <td>{{ b.file_name }}</td>
@@ -66,7 +66,7 @@
       <p class="muted small">以下房间无法自动识别测点，请人工指定。指定后会自动建立"房间名称 → 测点"映射。</p>
       <div class="table-wrap">
         <table class="tbl">
-          <thead><tr><th>房间名称</th><th class="num">温度</th><th>采集时间</th><th>指定测点</th><th>操作</th></tr></thead>
+          <thead><tr><th scope="col">房间名称</th><th scope="col" class="num">温度</th><th scope="col">采集时间</th><th scope="col">指定测点</th><th scope="col">操作</th></tr></thead>
           <tbody>
             <tr v-for="r in unmapped" :key="r.id">
               <td>{{ r.room_name }}</td>
@@ -108,7 +108,7 @@
       </form>
       <div class="table-wrap">
         <table class="tbl">
-          <thead><tr><th>匹配键</th><th>目标测点</th><th>来源</th><th>状态</th></tr></thead>
+          <thead><tr><th scope="col">匹配键</th><th scope="col">目标测点</th><th scope="col">来源</th><th scope="col">状态</th></tr></thead>
           <tbody>
             <tr
               v-for="m in mappings"
@@ -155,7 +155,7 @@
       <MonitorTrend :points="chartData" />
       <div class="table-wrap mt-14">
         <table class="tbl">
-          <thead><tr><th>测点</th><th>房间名称</th><th class="num">温度</th><th>供暖状态</th><th>采集时间</th><th>来源文件</th></tr></thead>
+          <thead><tr><th scope="col">测点</th><th scope="col">房间名称</th><th scope="col" class="num">温度</th><th scope="col">供暖状态</th><th scope="col">采集时间</th><th scope="col">来源文件</th></tr></thead>
           <tbody>
             <tr v-for="r in filteredReadings.slice(0, 300)" :key="r.id">
               <td><b>{{ r.point_no || '未映射' }}</b></td>
@@ -178,6 +178,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { monitoringApi, pointsApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
+import { useConfirmStore } from '@/stores/confirm'
 import { formatTime } from '@/utils/format'
 import ActionToolbar from '@/components/ActionToolbar.vue'
 import type { ToolbarAction } from '@/components/action-toolbar'
@@ -196,6 +197,7 @@ const mappings = ref<Mapping[]>([])
 const mapTargets = reactive<Record<number, string>>({})
 const auth = useAuthStore()
 const toast = useToastStore()
+const confirm = useConfirmStore()
 
 const selectedFile = ref<File | null>(null)
 const importMode = ref<'skip' | 'overwrite'>('skip')
@@ -306,7 +308,13 @@ async function onSaveMapping() {
 }
 
 async function onDeleteMap(m: Mapping) {
-  if (!window.confirm(`确定删除映射「${m.match_key} → ${m.point_no}」吗？`)) return
+  const ok = await confirm.ask({
+    title: '删除测点映射',
+    message: `确定删除映射「${m.match_key} → ${m.point_no}」吗？`,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!ok) return
   try {
     await monitoringApi.removeMapping(m.id)
     selectedMapId.value = null

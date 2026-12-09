@@ -66,7 +66,7 @@
       <h3 class="card-title">达标率与扣费明细</h3>
       <div class="table-wrap">
         <table class="tbl">
-          <thead><tr><th>月份</th><th>达标率</th><th class="num">达标次数</th><th class="num">扣费金额</th><th class="num">应付金额</th></tr></thead>
+          <thead><tr><th scope="col">月份</th><th scope="col">达标率</th><th scope="col" class="num">达标次数</th><th scope="col" class="num">扣费金额</th><th scope="col" class="num">应付金额</th></tr></thead>
           <tbody>
             <tr v-for="m in stats.months" :key="m.month">
               <td>{{ m.month }}</td>
