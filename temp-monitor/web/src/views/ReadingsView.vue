@@ -10,6 +10,10 @@
 
     <ConditionBar :season="activeSeason" :note="currentTask ? `当前任务 ${currentTask.month}` : '未选任务，按当前月份推断'" />
 
+    <div v-if="isFrozen" class="notice-warn">
+      当前任务处于「{{ currentTask?.status }}」，测温记录已冻结，不可新增或修改。如需更正，请到「月度考核」页解封任务。
+    </div>
+
     <div class="card card-pad">
       <h3 class="card-title">选择考核任务</h3>
       <p class="muted small">选中任务后，录入/导入的测温数据才归集到该月并参与 48 条明细核算；同时决定按供热季还是供冷季判定达标。批量导入必须先选任务。</p>
@@ -55,8 +59,8 @@
           <label>符合性（供回水）</label>
           <select v-model="single.compliance"><option value="">—</option><option value="符合">符合</option><option value="异常">异常</option></select>
         </div>
-        <button class="btn primary" type="submit" :disabled="submitting">
-          {{ submitting ? (editingId ? '保存中…' : '录入中…') : (editingId ? '保存修改' : '录入') }}
+        <button class="btn primary" type="submit" :disabled="submitting || isFrozen">
+          {{ isFrozen ? '任务已冻结' : (submitting ? (editingId ? '保存中…' : '录入中…') : (editingId ? '保存修改' : '录入')) }}
         </button>
         <button v-if="editingId" class="btn" type="button" @click="cancelEdit">取消修改</button>
       </form>
@@ -76,7 +80,7 @@
           <label>选择文件（.xlsx / .csv）</label>
           <input ref="fileInput" type="file" accept=".xlsx,.csv" @change="onFileChange" />
         </div>
-        <button class="btn primary" @click="onImport" :disabled="!importFile || !selectedTaskId || importing">
+        <button class="btn primary" @click="onImport" :disabled="!importFile || !selectedTaskId || importing || isFrozen">
           {{ importing ? '导入中…' : '导入到所选任务' }}
         </button>
         <span class="muted small">需先选择上方考核任务</span>
@@ -153,6 +157,8 @@ const fileInput = ref<HTMLInputElement | null>(null)
 
 const single = reactive({ point_no: '', measure_time: '', measure_seq: 1, temp_value: '', compliance: '' })
 const currentTask = computed(() => tasks.value.find((t) => t.id === selectedTaskId.value))
+// 任务非进行中（待签字/已锁定）时测温冻结，不可增删改
+const isFrozen = computed(() => !!currentTask.value && currentTask.value.status !== '进行中')
 // 供冷季 4–10 月，其余供热季；选中任务时以任务为准
 const activeSeason = computed<'heating' | 'cooling'>(() => {
   if (currentTask.value) return currentTask.value.season === 'cooling' ? 'cooling' : 'heating'
@@ -165,17 +171,21 @@ const selectedReading = computed(() => readings.value.find((r) => r.id === selec
 const editingReading = computed(() => readings.value.find((r) => r.id === editingId.value) ?? null)
 
 const toolbarActions = computed<ToolbarAction[]>(() => [
-  { key: 'add', label: '新增', variant: 'primary' },
-  { key: 'edit', label: '编辑', disabled: !selectedReading.value },
+  { key: 'add', label: '新增', variant: 'primary', disabled: isFrozen.value },
+  { key: 'edit', label: '编辑', disabled: !selectedReading.value || isFrozen.value },
   {
     key: 'delete',
     label: deletingId.value !== null ? '删除中…' : '删除',
     variant: 'danger',
-    disabled: !selectedReading.value || deletingId.value !== null,
+    disabled: !selectedReading.value || deletingId.value !== null || isFrozen.value,
   },
 ])
 
 function onToolbarAction(key: string) {
+  if (isFrozen.value) {
+    toast.error('任务已冻结，请先到「月度考核」页解封')
+    return
+  }
   if (key === 'add') onAddReading()
   else if (key === 'edit') onEditSelected()
   else if (key === 'delete') onDeleteSelected()

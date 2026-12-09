@@ -34,32 +34,18 @@
       <p class="muted small">固定生成 16 测点 × 3 次 = 48 条明细；供冷季 4–10 月，供热季其余月份。</p>
     </div>
 
-    <div class="card card-pad" v-if="editingTask">
-      <h3 class="card-title">编辑考核任务 · {{ editingTask.month }}</h3>
-      <div v-if="editError" class="msg-error">{{ editError }}</div>
-      <form class="inline-form" @submit.prevent="onSave">
-        <div class="form-field">
-          <label>考核月份</label>
-          <input v-model="editForm.month" type="month" required />
+    <div class="card card-pad" v-if="unsealingTask">
+      <h3 class="card-title">解封考核任务 · {{ unsealingTask.month }}</h3>
+      <p class="muted small">解封后任务退回「进行中」，可重新修改测温；修改完成请再次执行「汇总核算」。</p>
+      <div v-if="unsealError" class="msg-error">{{ unsealError }}</div>
+      <form class="inline-form" @submit.prevent="onUnseal">
+        <div class="form-field grow">
+          <label>解封原因（必填，写入审计日志）</label>
+          <input v-model="unsealReason" type="text" required maxlength="500" placeholder="例如：T01 温度录入错误需更正" />
         </div>
-        <div class="form-field">
-          <label>第 1 次测温日期</label>
-          <input v-model="editForm.dates[0]" type="date" required />
-        </div>
-        <div class="form-field">
-          <label>第 2 次测温日期</label>
-          <input v-model="editForm.dates[1]" type="date" required />
-        </div>
-        <div class="form-field">
-          <label>第 3 次测温日期</label>
-          <input v-model="editForm.dates[2]" type="date" required />
-        </div>
-        <button class="btn primary" type="submit" :disabled="saving">{{ saving ? '保存中…' : '保存' }}</button>
-        <button class="btn" type="button" @click="editingTask = null">取消</button>
+        <button class="btn primary" type="submit" :disabled="unsealing">{{ unsealing ? '解封中…' : '确认解封' }}</button>
+        <button class="btn" type="button" @click="unsealingTask = null">取消</button>
       </form>
-      <p class="muted small edit-season-hint" :class="{ 'is-changed': editSeasonChanged }">
-        {{ editSeasonHint }}
-      </p>
     </div>
 
     <div class="card card-pad ledger">
@@ -83,7 +69,10 @@
               <td>{{ t.season === 'heating' ? '供热季' : '供冷季' }}</td>
               <td class="num">{{ t.qualified_count }} / {{ t.total_count }}</td>
               <td class="num"><span class="tag" :class="rateTag(t.pass_rate)">{{ t.pass_rate }}%</span></td>
-              <td><span class="tag" :class="statusTag(t.status)">{{ t.status }}</span></td>
+              <td>
+                <span class="tag" :class="statusTag(t.status)">{{ t.status }}</span>
+                <span v-if="isUnsealed(t)" class="tag warn ml-6">已解封</span>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -141,61 +130,63 @@ const creating = ref(false)
 const showCreate = ref(false)
 const createError = ref('')
 const summarizingId = ref<number | null>(null)
+const lockingId = ref<number | null>(null)
 const deletingId = ref<number | null>(null)
-const editingTask = ref<Task | null>(null)
 const selectedId = ref<number | null>(null)
-const saving = ref(false)
-const editError = ref('')
-const editForm = reactive({ month: '', dates: ['', '', ''] as string[] })
+const unsealingTask = ref<Task | null>(null)
+const unsealReason = ref('')
+const unsealing = ref(false)
+const unsealError = ref('')
 const toast = useToastStore()
 const selectedTask = computed(() => tasks.value.find((t) => t.id === selectedId.value) ?? null)
+const canConfirm = computed(() => auth.isAdmin || auth.isPartyA)
 const activeSeason = computed<'heating' | 'cooling'>(() => {
   if (selectedTask.value) return selectedTask.value.season === 'cooling' ? 'cooling' : 'heating'
   const month = new Date().getMonth() + 1
   return month >= 4 && month <= 10 ? 'cooling' : 'heating'
 })
 
-/** 编辑表单里按输入月份推算目标供能季，让用户保存前就知道判定是否会重置。 */
-const editSeason = computed<'heating' | 'cooling'>(() => {
-  const month = Number(editForm.month.split('-')[1])
-  return month >= 4 && month <= 10 ? 'cooling' : 'heating'
-})
-const editSeasonChanged = computed(
-  () => !!editingTask.value && editSeason.value !== editingTask.value.season
-)
-const editSeasonHint = computed(() => {
-  if (!editSeasonChanged.value) {
-    return `保持${editSeason.value === 'heating' ? '供热季' : '供冷季'}标准，已录入的达标判定不受影响。`
-  }
-  const from = editingTask.value?.season === 'heating' ? '供热季' : '供冷季'
-  const to = editSeason.value === 'heating' ? '供热季' : '供冷季'
-  return `将由${from}切换为${to}，原判定标准失效；保存后请重新执行「汇总核算」。`
-})
+/** 汇总过又退回进行中 = 已解封，用于给任务打临时标记。 */
+function isUnsealed(t: Task): boolean {
+  return t.status === '进行中' && t.qualified_count > 0
+}
 
 const toolbarActions = computed<ToolbarAction[]>(() => {
-  const actions: ToolbarAction[] = [
-    { key: 'detail', label: '明细', disabled: !selectedTask.value },
-    {
+  const t = selectedTask.value
+  const actions: ToolbarAction[] = [{ key: 'detail', label: '明细', disabled: !t }]
+  const inProgress = t?.status === '进行中'
+  const pendingSign = t?.status === '待签字'
+
+  if (canConfirm.value && inProgress) {
+    actions.push({
       key: 'summarize',
       label: summarizingId.value !== null ? '核算中…' : '汇总核算',
-      disabled: !selectedTask.value || summarizingId.value !== null,
-    },
-  ]
+      disabled: summarizingId.value !== null,
+    })
+  }
+  if (canConfirm.value && pendingSign) {
+    actions.push(
+      {
+        key: 'lock',
+        label: lockingId.value !== null ? '锁定中…' : '签字锁定',
+        variant: 'primary',
+        disabled: lockingId.value !== null,
+      },
+      { key: 'unseal', label: '解封', disabled: !!unsealingTask.value },
+    )
+  }
   if (auth.isAdmin) {
     actions.unshift({
       key: 'create',
       label: showCreate.value ? '收起' : '新增',
       variant: 'primary',
     })
-    actions.push(
-      { key: 'edit', label: '编辑', disabled: !selectedTask.value || !!editingTask.value },
-      {
-        key: 'delete',
-        label: deletingId.value !== null ? '删除中…' : '删除',
-        variant: 'danger',
-        disabled: !selectedTask.value || deletingId.value !== null,
-      },
-    )
+    actions.push({
+      key: 'delete',
+      label: deletingId.value !== null ? '删除中…' : '撤销',
+      variant: 'danger',
+      disabled: !t || !inProgress || deletingId.value !== null,
+    })
   }
   return actions
 })
@@ -204,7 +195,8 @@ function onToolbarAction(key: string) {
   if (key === 'create') showCreate.value = !showCreate.value
   else if (key === 'detail') viewSelected()
   else if (key === 'summarize') onSummarizeSelected()
-  else if (key === 'edit') onEditSelected()
+  else if (key === 'lock') onLockSelected()
+  else if (key === 'unseal') onUnsealSelected()
   else if (key === 'delete') onDeleteSelected()
 }
 
@@ -240,7 +232,7 @@ async function load() {
       selectedId.value = null
       detailTask.value = null
       items.value = []
-      editingTask.value = null
+      unsealingTask.value = null
     }
   } finally {
     loading.value = false
@@ -262,10 +254,6 @@ async function onCreate() {
   }
 }
 
-function onEditSelected() {
-  if (selectedTask.value) onEdit(selectedTask.value)
-}
-
 function onDeleteSelected() {
   if (selectedTask.value) onDelete(selectedTask.value)
 }
@@ -278,37 +266,53 @@ function onSummarizeSelected() {
   if (selectedTask.value) onSummarize(selectedTask.value)
 }
 
-function onEdit(t: Task) {
-  selectedId.value = t.id
-  showCreate.value = false
-  editError.value = ''
-  editingTask.value = t
-  editForm.month = t.month
-  editForm.dates = Array.isArray(t.measure_dates) ? [...t.measure_dates] : ['', '', '']
+function onLockSelected() {
+  if (selectedTask.value) onLock(selectedTask.value)
 }
 
-async function onSave() {
-  if (!editingTask.value) return
-  saving.value = true
-  editError.value = ''
+function onUnsealSelected() {
+  if (!selectedTask.value) return
+  unsealError.value = ''
+  unsealReason.value = ''
+  unsealingTask.value = selectedTask.value
+}
+
+async function onLock(t: Task) {
+  if (!window.confirm(`锁定 ${t.month} 考核任务？锁定后达标率与测温记录将冻结，不可再修改。`)) return
+  lockingId.value = t.id
   try {
-    const { data } = await assessmentsApi.updateTask(editingTask.value.id, {
-      month: editForm.month,
-      measure_dates: editForm.dates,
-    })
-    if (detailTask.value?.id === editingTask.value.id) detailTask.value = data
-    editingTask.value = null
-    toast.success('任务已保存')
+    const { data } = await assessmentsApi.lock(t.id)
+    Object.assign(t, data)
+    if (detailTask.value?.id === t.id) detailTask.value = data
+    toast.success('任务已锁定')
     await load()
   } catch (e) {
-    editError.value = e instanceof Error ? e.message : '保存失败'
+    toast.error(e instanceof Error ? e.message : '锁定失败')
   } finally {
-    saving.value = false
+    lockingId.value = null
+  }
+}
+
+async function onUnseal() {
+  if (!unsealingTask.value) return
+  unsealing.value = true
+  unsealError.value = ''
+  try {
+    const { data } = await assessmentsApi.unseal(unsealingTask.value.id, unsealReason.value.trim())
+    Object.assign(unsealingTask.value, data)
+    if (detailTask.value?.id === unsealingTask.value.id) detailTask.value = data
+    unsealingTask.value = null
+    toast.success('已解封，请修改测温后重新汇总')
+    await load()
+  } catch (e) {
+    unsealError.value = e instanceof Error ? e.message : '解封失败'
+  } finally {
+    unsealing.value = false
   }
 }
 
 async function onDelete(t: Task) {
-  if (!window.confirm(`确定删除 ${t.month} 考核任务吗？关联测温记录会保留但解除任务绑定。`)) return
+  if (!window.confirm(`确定撤销 ${t.month} 考核任务吗？仅空任务可撤销。`)) return
   deletingId.value = t.id
   try {
     await assessmentsApi.removeTask(t.id)
@@ -317,8 +321,8 @@ async function onDelete(t: Task) {
       detailTask.value = null
       items.value = []
     }
-    if (editingTask.value?.id === t.id) editingTask.value = null
-    toast.success('任务已删除')
+    if (unsealingTask.value?.id === t.id) unsealingTask.value = null
+    toast.success('任务已撤销')
     await load()
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '删除失败')
