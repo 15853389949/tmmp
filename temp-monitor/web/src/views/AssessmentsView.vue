@@ -57,7 +57,9 @@
         <button class="btn primary" type="submit" :disabled="saving">{{ saving ? '保存中…' : '保存' }}</button>
         <button class="btn" type="button" @click="editingTask = null">取消</button>
       </form>
-      <p class="muted small">修改供能季（跨 4/10 月）后，原有达标判定会失效，请重新执行"汇总核算"。</p>
+      <p class="muted small edit-season-hint" :class="{ 'is-changed': editSeasonChanged }">
+        {{ editSeasonHint }}
+      </p>
     </div>
 
     <div class="card card-pad ledger">
@@ -151,6 +153,23 @@ const activeSeason = computed<'heating' | 'cooling'>(() => {
   if (selectedTask.value) return selectedTask.value.season === 'cooling' ? 'cooling' : 'heating'
   const month = new Date().getMonth() + 1
   return month >= 4 && month <= 10 ? 'cooling' : 'heating'
+})
+
+/** 编辑表单里按输入月份推算目标供能季，让用户保存前就知道判定是否会重置。 */
+const editSeason = computed<'heating' | 'cooling'>(() => {
+  const month = Number(editForm.month.split('-')[1])
+  return month >= 4 && month <= 10 ? 'cooling' : 'heating'
+})
+const editSeasonChanged = computed(
+  () => !!editingTask.value && editSeason.value !== editingTask.value.season
+)
+const editSeasonHint = computed(() => {
+  if (!editSeasonChanged.value) {
+    return `保持${editSeason.value === 'heating' ? '供热季' : '供冷季'}标准，已录入的达标判定不受影响。`
+  }
+  const from = editingTask.value?.season === 'heating' ? '供热季' : '供冷季'
+  const to = editSeason.value === 'heating' ? '供热季' : '供冷季'
+  return `将由${from}切换为${to}，原判定标准失效；保存后请重新执行「汇总核算」。`
 })
 
 const toolbarActions = computed<ToolbarAction[]>(() => {

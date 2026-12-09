@@ -242,6 +242,7 @@ table.tbl tbody tr.row-active .ref-col { background: #f5ead6; }
 .loading { color: var(--ink-3); text-align: center; padding: 30px; }
 .muted { color: var(--ink-3); }
 .small { font-size: 12px; }
+.edit-season-hint.is-changed { color: var(--warning); }
 
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }
 .stat-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; box-shadow: var(--shadow); }

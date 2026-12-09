@@ -180,6 +180,30 @@ def _in_business(measure_time: datetime, season: str) -> bool:
     return in_business_hours(measure_time.time(), Season(season))
 
 
+def _rejudge_reading(db: Session, reading: Reading, season: str) -> None:
+    """按指定供能季重判一条已有测温记录，并把结果写回快照。
+
+    供回水测点按"符合/异常"判定，空间测点按温度阈值判定；
+    营业时段外不参与判定（is_qualified 置 None）。
+    汇总核算调用它，使判定始终与任务当前供能季一致。
+    """
+    reading.season = season
+    reading.in_business_hour = _in_business(reading.measure_time, season)
+    if not reading.in_business_hour:
+        reading.is_qualified = None
+        return
+    point = db.get(Point, reading.point_id)
+    if point is None or point.is_deleted:
+        raise ValueError(f"测点已不存在，无法重算判定（测温记录 {reading.id}）")
+    reading.is_qualified = judge_qualified(
+        point_type=PointType(point.point_type),
+        season=Season(season),
+        measure_time=reading.measure_time.time(),
+        temp_value=reading.temp_value,
+        compliance=reading.compliance,
+    )
+
+
 def summarize_assessment(db: Session, assess_id: int) -> Assessment:
     """按录入测温重算 48 条明细与达标率，写入考核任务。"""
     from app.core.calculator import calc_pass_rate
@@ -192,10 +216,16 @@ def summarize_assessment(db: Session, assess_id: int) -> Assessment:
         select(Reading).where(
             Reading.assess_id == assess_id,
             Reading.is_deleted.is_(False),
-            Reading.in_business_hour.is_(True),
         )
     ).all()
-    readings_map = {(r.point_id, r.measure_seq): r for r in readings}
+    # 先按任务当前供能季重判每条记录：季节变更后判定标准随之切换，
+    # 让"汇总核算"名副其实，无需重新录入即可自愈。
+    for reading in readings:
+        _rejudge_reading(db, reading, task.season)
+
+    readings_map = {
+        (r.point_id, r.measure_seq): r for r in readings if r.in_business_hour
+    }
 
     items = db.scalars(
         select(AssessmentItem).where(AssessmentItem.assess_id == assess_id)
@@ -234,15 +264,21 @@ def update_month_task(db: Session, task: Assessment, month: str, measure_dates: 
     if duplicate:
         raise ValueError(f"月份 {month} 已存在考核任务")
 
+    old_season = task.season
+    new_season = _season_for_month(month)
+    season_changed = new_season != old_season
+
     task.month = month
-    task.season = _season_for_month(month)
+    task.season = new_season
     task.measure_dates = dates
     for reading in db.scalars(
         select(Reading).where(Reading.assess_id == task.id, Reading.is_deleted.is_(False))
     ).all():
-        reading.season = task.season
-        # 供能季变化后原达标判定失效，交由用户重新汇总核算
-        reading.is_qualified = None
+        reading.season = new_season
+        if season_changed:
+            # 仅当供能季真正变化后原判定标准才失效，交由用户重新汇总核算。
+            # 只改月份/日期但季节不变时保留原判定，避免误伤已有核算结果。
+            reading.is_qualified = None
     db.commit()
     db.refresh(task)
     return task
