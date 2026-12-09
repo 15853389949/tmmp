@@ -35,6 +35,18 @@ def _season_of(db: Session, assess_id: int | None, measure_time: datetime) -> st
     return "cooling" if 4 <= measure_time.month <= 10 else "heating"
 
 
+def _assert_editable(db: Session, reading: Reading) -> None:
+    """测温记录门禁：仅所属任务处于"进行中"时可改；待签字/已锁定须先解封。"""
+    if reading.assess_id is None:
+        return  # 未绑定任务的散记录允许修改
+    task = db.get(Assessment, reading.assess_id)
+    if task is not None and not task.is_deleted and task.status != "进行中":
+        raise HTTPException(
+            status_code=409,
+            detail=f"任务已处于「{task.status}」，测温记录不可修改；须先解封任务",
+        )
+
+
 @router.post("", response_model=ReadingOut, status_code=201, summary="录入单条测温")
 def create_reading(payload: ReadingIn, db: Session = Depends(get_db), _: CurrentUser = Depends(require_any_member)):
     try:
@@ -100,6 +112,7 @@ def modify_reading(
     reading = db.get(Reading, reading_id)
     if reading is None or reading.is_deleted:
         raise HTTPException(status_code=404, detail="测温记录不存在")
+    _assert_editable(db, reading)
     try:
         season = _season_of(db, payload.assess_id, payload.measure_time)
         updated = update_reading(
@@ -134,6 +147,7 @@ def remove_reading(
     reading = db.get(Reading, reading_id)
     if reading is None or reading.is_deleted:
         raise HTTPException(status_code=404, detail="测温记录不存在")
+    _assert_editable(db, reading)
     reading.is_deleted = True
     reading.updated_by = current.username
     log_action(

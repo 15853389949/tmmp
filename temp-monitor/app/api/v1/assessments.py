@@ -8,13 +8,14 @@ from sqlalchemy.orm import Session
 from app.api.deps import CurrentUser, require_admin, require_roles
 from app.core.rules import UserRole
 from app.database import get_db
-from app.models import Assessment
-from app.schemas import TaskCreateIn, TaskLockIn, TaskOut, TaskUpdateIn
+from app.models import Assessment, PowerSettlement, ServiceSettlement
+from app.schemas import TaskCreateIn, TaskLockIn, TaskOut, TaskUnsealIn, TaskUpdateIn
 from app.services.assessment import (
     create_month_task,
     delete_month_task,
     lock_task,
     summarize_assessment,
+    unseal_task,
     update_month_task,
 )
 from app.services.audit import log_action
@@ -165,6 +166,43 @@ def lock(
         db, operator=current.username, object_type="assessment", object_id=task_id,
         action="签字锁定", commit=False,
         detail={"sign_file_id": payload.sign_file_id},
+    )
+    db.commit()
+    return result
+
+
+@router.post("/tasks/{task_id}/unseal", response_model=TaskOut, summary="解封任务（待签字→进行中）")
+def unseal(
+    task_id: int,
+    payload: TaskUnsealIn,
+    db: Session = Depends(get_db),
+    current: CurrentUser = Depends(require_confirmer),
+):
+    """解封任务：仅甲方/管理员，须填原因；结算单已锁定则禁止。"""
+    task = _active_task(db, task_id)
+
+    # 结算单联动：已锁定禁止解封；未锁定则退回待确认（达标率将随重新汇总变化）
+    for model in (ServiceSettlement, PowerSettlement):
+        settlement = db.scalar(
+            select(model).where(model.month == task.month, model.is_deleted.is_(False))
+        )
+        if settlement is not None:
+            if settlement.status == "已锁定":
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"{task.month} 结算单已锁定，不可解封；须先走结算单变更流程",
+                )
+            settlement.status = "待确认"
+            settlement.updated_by = current.username
+
+    try:
+        result = unseal_task(db, task)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    log_action(
+        db, operator=current.username, object_type="assessment", object_id=task_id,
+        action="解封", commit=False,
+        detail={"reason": payload.reason, "from": "待签字", "to": "进行中"},
     )
     db.commit()
     return result
