@@ -63,7 +63,12 @@
               :key="t.id"
               class="cursor-pointer"
               :class="{ 'row-active': selectedId === t.id }"
+              tabindex="0"
+              role="button"
+              :aria-pressed="selectedId === t.id"
               @click="selectedId = t.id"
+              @keydown.enter="selectedId = t.id"
+              @keydown.space.prevent="selectedId = t.id"
             >
               <td><b>{{ t.month }}</b></td>
               <td>{{ t.season === 'heating' ? '供热季' : '供冷季' }}</td>

@@ -51,7 +51,12 @@
               :key="p.id"
               class="cursor-pointer"
               :class="{ 'row-active': selectedId === p.id }"
+              tabindex="0"
+              role="button"
+              :aria-pressed="selectedId === p.id"
               @click="selectedId = p.id"
+              @keydown.enter="selectedId = p.id"
+              @keydown.space.prevent="selectedId = p.id"
             >
               <td><b>{{ p.point_no }}</b></td>
               <td>{{ p.floor }}</td>

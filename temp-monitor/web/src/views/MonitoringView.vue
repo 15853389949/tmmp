@@ -115,7 +115,12 @@
               :key="m.id"
               class="cursor-pointer"
               :class="{ 'row-active': selectedMapId === m.id }"
+              tabindex="0"
+              role="button"
+              :aria-pressed="selectedMapId === m.id"
               @click="selectedMapId = m.id"
+              @keydown.enter="selectedMapId = m.id"
+              @keydown.space.prevent="selectedMapId = m.id"
             >
               <td><b>{{ m.match_key }}</b></td>
               <td>{{ m.point_no }}</td>

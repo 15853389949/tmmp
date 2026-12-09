@@ -102,7 +102,12 @@
               :key="r.id"
               class="cursor-pointer"
               :class="{ 'row-active': selectedId === r.id }"
+              tabindex="0"
+              role="button"
+              :aria-pressed="selectedId === r.id"
               @click="selectedId = r.id"
+              @keydown.enter="selectedId = r.id"
+              @keydown.space.prevent="selectedId = r.id"
             >
               <td><b>{{ r.point_no }}</b></td>
               <td>{{ formatTime(r.measure_time) }}</td>

@@ -52,7 +52,12 @@
               :key="s.id"
               class="cursor-pointer"
               :class="{ 'row-active': selectedServiceId === s.id }"
+              tabindex="0"
+              role="button"
+              :aria-pressed="selectedServiceId === s.id"
               @click="selectedServiceId = s.id"
+              @keydown.enter="selectedServiceId = s.id"
+              @keydown.space.prevent="selectedServiceId = s.id"
             >
               <td><b>{{ s.month }}</b></td>
               <td class="num">{{ s.pass_rate }}%</td>
@@ -90,7 +95,12 @@
               :key="p.id"
               class="cursor-pointer"
               :class="{ 'row-active': selectedPowerId === p.id }"
+              tabindex="0"
+              role="button"
+              :aria-pressed="selectedPowerId === p.id"
               @click="selectedPowerId = p.id"
+              @keydown.enter="selectedPowerId = p.id"
+              @keydown.space.prevent="selectedPowerId = p.id"
             >
               <td><b>{{ p.month }}</b></td>
               <td class="num">{{ p.power_usage }}</td>
