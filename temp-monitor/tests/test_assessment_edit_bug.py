@@ -16,13 +16,15 @@ from app.services.assessment import (
     create_month_task,
     record_reading,
     summarize_assessment,
+    unseal_task,
     update_month_task,
 )
 
 
-def _record_full_rounds(test_db, task_id: int, days: list[int], temp: str) -> None:
-    """按指定日期录入整轮（16 测点）达标测温。"""
+def _record_all(test_db, task_id: int, special: dict[tuple[str, int], str] | None = None) -> None:
+    """录全 48 条（16 测点 × 3 次）；special 覆盖指定 (测点, 次序) 的温度。"""
     nos = [f"T{i:02d}" for i in range(1, 15)] + ["G01", "G02"]
+    days = [5, 15, 25]
     for seq, day in enumerate(days, start=1):
         for i, no in enumerate(nos, start=1):
             payload = dict(
@@ -32,19 +34,23 @@ def _record_full_rounds(test_db, task_id: int, days: list[int], temp: str) -> No
                 season="heating",
                 assess_id=task_id,
             )
+            override = (special or {}).get((no, seq))
             if i > 14:
-                payload["compliance"] = "符合"
+                payload["compliance"] = override or "符合"
             else:
-                payload["temp_value"] = Decimal(temp)
+                payload["temp_value"] = Decimal(override or "20")
             record_reading(test_db, **payload)
 
 
 def test_edit_same_season_keeps_pass_rate(test_db, seeded_points):
-    """用户报告场景：两次全达标 66.67%，同季编辑保存后汇总不应变成 0%。"""
+    """用户报告场景：32/48 达标，同季编辑保存后汇总不应变成 0%。"""
     task = create_month_task(
         test_db, "2026-11", ["2026-11-05", "2026-11-15", "2026-11-25"]
     )
-    _record_full_rounds(test_db, task.id, [5, 15], "20")
+    # 第 3 轮全部 17℃（供热季不达标），其余达标 → 32/48
+    bad = {(f"T{i:02d}", 3): "17" for i in range(1, 15)}
+    bad.update({("G01", 3): "异常", ("G02", 3): "异常"})
+    _record_all(test_db, task.id, bad)
 
     first = summarize_assessment(test_db, task.id)
     assert first.qualified_count == 32
@@ -58,9 +64,11 @@ def test_edit_same_season_keeps_pass_rate(test_db, seeded_points):
     readings = test_db.scalars(
         select(Reading).where(Reading.assess_id == task.id)
     ).all()
-    assert len(readings) == 32
-    assert all(r.is_qualified is True for r in readings)
+    assert len(readings) == 48
+    assert sum(1 for r in readings if r.is_qualified is True) == 32
 
+    # 待签字后须先解封才能再次汇总
+    unseal_task(test_db, task)
     second = summarize_assessment(test_db, task.id)
     assert second.qualified_count == 32
     assert second.pass_rate == first.pass_rate
@@ -71,41 +79,38 @@ def test_edit_season_change_resummarize_rejudges(test_db, seeded_points):
     task = create_month_task(
         test_db, "2026-11", ["2026-11-05", "2026-11-15", "2026-11-25"]
     )
-    # 30℃ 在供热季达标（>=18℃）
-    record_reading(
-        test_db,
-        point_no="T01",
-        measure_time=datetime(2026, 11, 5, 10, 0),
-        measure_seq=1,
-        season="heating",
-        temp_value=Decimal("30"),
-        assess_id=task.id,
-    )
-    assert summarize_assessment(test_db, task.id).qualified_count == 1
+    # T01 第 1 次 30℃：供热季达标（>=18℃），供冷季不达标（>28℃）
+    _record_all(test_db, task.id, {("T01", 1): "30"})
+    assert summarize_assessment(test_db, task.id).qualified_count == 48
 
-    # 换到供冷季：原判定被清空
+    # 换到供冷季：所有判定被清空
     update_month_task(
         test_db, task, "2026-06", ["2026-06-05", "2026-06-15", "2026-06-25"]
     )
     test_db.expire_all()
-    reading = test_db.scalars(
+    readings = test_db.scalars(
         select(Reading).where(Reading.assess_id == task.id)
-    ).one()
-    assert reading.season == "cooling" and reading.is_qualified is None
+    ).all()
+    assert all(r.season == "cooling" and r.is_qualified is None for r in readings)
 
-    # 汇总按供冷季重判：30℃ > 28℃ 不达标，并写回快照
+    # 汇总按供冷季重判：仅 30℃ 那条不达标 → 47/48，并写回快照
+    unseal_task(test_db, task)
     result = summarize_assessment(test_db, task.id)
-    assert result.qualified_count == 0
+    assert result.qualified_count == 47
     test_db.expire_all()
-    reading = test_db.scalars(
-        select(Reading).where(Reading.assess_id == task.id)
-    ).one()
-    assert reading.is_qualified is False
-    assert reading.in_business_hour is True
+    hot = test_db.scalar(
+        select(Reading).where(
+            Reading.assess_id == task.id,
+            Reading.temp_value == Decimal("30.00"),
+        )
+    )
+    assert hot.is_qualified is False
+    assert hot.in_business_hour is True
 
-    # 改回供热季后再次汇总：同一温度重新达标（反向自愈）
+    # 改回供热季后再次汇总：同一温度重新达标 → 48/48（反向自愈）
     update_month_task(
         test_db, task, "2026-11", ["2026-11-05", "2026-11-15", "2026-11-25"]
     )
+    unseal_task(test_db, task)
     result = summarize_assessment(test_db, task.id)
-    assert result.qualified_count == 1
+    assert result.qualified_count == 48

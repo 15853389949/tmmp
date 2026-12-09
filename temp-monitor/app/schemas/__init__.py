@@ -43,6 +43,16 @@ class TaskUpdateIn(TaskCreateIn):
     """月度任务编辑请求：月份与三次测温日期。"""
 
 
+class TaskLockIn(BaseModel):
+    """任务签字锁定请求：签字件扫描件附件 ID（可选）。"""
+    sign_file_id: int | None = None
+
+
+class TaskUnsealIn(BaseModel):
+    """任务解封请求：必须说明原因，写入审计日志。"""
+    reason: str = Field(min_length=1, max_length=500, description="解封原因")
+
+
 class TaskOut(BaseModel):
     id: int
     month: str

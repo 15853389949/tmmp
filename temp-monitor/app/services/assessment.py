@@ -211,6 +211,10 @@ def summarize_assessment(db: Session, assess_id: int) -> Assessment:
     task = db.get(Assessment, assess_id)
     if task is None:
         raise ValueError("考核任务不存在")
+    if task.status == "已锁定":
+        raise ValueError("已锁定任务不可重新汇总，须先解封")
+    if task.status != "进行中":
+        raise ValueError(f"当前状态 {task.status} 不允许汇总")
 
     readings = db.scalars(
         select(Reading).where(
@@ -218,6 +222,14 @@ def summarize_assessment(db: Session, assess_id: int) -> Assessment:
             Reading.is_deleted.is_(False),
         )
     ).all()
+    # 汇总门禁：48 条明细必须有对应测温记录，避免空任务算出 0% 并被卡死。
+    items = db.scalars(
+        select(AssessmentItem).where(AssessmentItem.assess_id == assess_id)
+    ).all()
+    readings_map_all = {(r.point_id, r.measure_seq): r for r in readings}
+    missing = sum(1 for it in items if (it.point_id, it.measure_seq) not in readings_map_all)
+    if missing:
+        raise ValueError(f"尚有 {missing} 条明细未录入测温，录全 48 条后才能汇总")
     # 先按任务当前供能季重判每条记录：季节变更后判定标准随之切换，
     # 让"汇总核算"名副其实，无需重新录入即可自愈。
     for reading in readings:
@@ -227,9 +239,6 @@ def summarize_assessment(db: Session, assess_id: int) -> Assessment:
         (r.point_id, r.measure_seq): r for r in readings if r.in_business_hour
     }
 
-    items = db.scalars(
-        select(AssessmentItem).where(AssessmentItem.assess_id == assess_id)
-    ).all()
     qualified = 0
     for item in items:
         reading = readings_map.get((item.point_id, item.measure_seq))
@@ -279,6 +288,28 @@ def update_month_task(db: Session, task: Assessment, month: str, measure_dates: 
             # 仅当供能季真正变化后原判定标准才失效，交由用户重新汇总核算。
             # 只改月份/日期但季节不变时保留原判定，避免误伤已有核算结果。
             reading.is_qualified = None
+    db.commit()
+    db.refresh(task)
+    return task
+
+
+def lock_task(db: Session, task: Assessment, sign_file_id: int | None = None) -> Assessment:
+    """签字锁定任务：待签字 → 已锁定，此后达标率与测温记录冻结。"""
+    if task.status != "待签字":
+        raise ValueError(f"当前状态 {task.status} 不允许锁定，仅待签字任务可锁定")
+    task.status = "已锁定"
+    if sign_file_id is not None:
+        task.sign_file_id = sign_file_id
+    db.commit()
+    db.refresh(task)
+    return task
+
+
+def unseal_task(db: Session, task: Assessment) -> Assessment:
+    """解封任务：待签字 → 进行中，允许重新修改测温并再次汇总。次数不限。"""
+    if task.status != "待签字":
+        raise ValueError(f"当前状态 {task.status} 不允许解封，仅待签字任务可解封")
+    task.status = "进行中"
     db.commit()
     db.refresh(task)
     return task

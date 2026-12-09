@@ -103,7 +103,7 @@ def test_full_business_loop(client):
     assert r.json()["failed"] == 0
 
     # 3. 汇总：45/48 = 93.75%
-    r = c.post(f"/api/v1/assessments/tasks/{tid}/summarize", headers=hb)
+    r = c.post(f"/api/v1/assessments/tasks/{tid}/summarize", headers=hpa)
     assert r.json()["qualified_count"] == 45
     assert r.json()["pass_rate"] == "0.937500"
     assert r.json()["status"] == "待签字"

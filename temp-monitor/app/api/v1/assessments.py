@@ -5,19 +5,24 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import CurrentUser, require_admin, require_any_member
+from app.api.deps import CurrentUser, require_admin, require_roles
+from app.core.rules import UserRole
 from app.database import get_db
 from app.models import Assessment
-from app.schemas import TaskCreateIn, TaskOut, TaskUpdateIn
+from app.schemas import TaskCreateIn, TaskLockIn, TaskOut, TaskUpdateIn
 from app.services.assessment import (
     create_month_task,
     delete_month_task,
+    lock_task,
     summarize_assessment,
     update_month_task,
 )
 from app.services.audit import log_action
 
 router = APIRouter()
+
+# 汇总定结果与锁定任务：甲方或管理员（乙方录数据，不参与定结果）
+require_confirmer = require_roles(UserRole.PARTY_A, UserRole.ADMIN)
 
 
 def _active_task(db: Session, task_id: int) -> Assessment:
@@ -123,9 +128,43 @@ def list_items(task_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/tasks/{task_id}/summarize", response_model=TaskOut, summary="按人工测温重算达标率")
-def summarize(task_id: int, db: Session = Depends(get_db), _: CurrentUser = Depends(require_any_member)):
+def summarize(
+    task_id: int,
+    db: Session = Depends(get_db),
+    current: CurrentUser = Depends(require_confirmer),
+):
+    """汇总核算：仅甲方或管理员可定结果，乙方录的数据不能由乙方自己确认。"""
     _active_task(db, task_id)
     try:
-        return summarize_assessment(db, task_id)
+        result = summarize_assessment(db, task_id)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    log_action(
+        db, operator=current.username, object_type="assessment", object_id=task_id,
+        action="汇总核算", commit=False,
+        detail={"qualified_count": result.qualified_count, "pass_rate": str(result.pass_rate)},
+    )
+    db.commit()
+    return result
+
+
+@router.post("/tasks/{task_id}/lock", response_model=TaskOut, summary="签字锁定任务（待签字→已锁定）")
+def lock(
+    task_id: int,
+    payload: TaskLockIn,
+    db: Session = Depends(get_db),
+    current: CurrentUser = Depends(require_confirmer),
+):
+    """锁定任务：仅甲方/管理员；先锁任务后锁结算单。"""
+    task = _active_task(db, task_id)
+    try:
+        result = lock_task(db, task, payload.sign_file_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    log_action(
+        db, operator=current.username, object_type="assessment", object_id=task_id,
+        action="签字锁定", commit=False,
+        detail={"sign_file_id": payload.sign_file_id},
+    )
+    db.commit()
+    return result
