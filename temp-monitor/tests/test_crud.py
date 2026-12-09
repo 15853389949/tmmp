@@ -55,7 +55,8 @@ def login(c: TestClient, username: str, password: str):
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
-def test_task_update_and_delete(client):
+def test_task_update_removed_and_delete_tightened(client):
+    """阶段三：编辑端点已移除；仅有测温记录的任务不可删；空任务可撤销。"""
     c, session = client
     admin = login(c, "admin", "admin123")
     party_b = login(c, "party_b", "partyB123")
@@ -69,7 +70,11 @@ def test_task_update_and_delete(client):
     tid = r.json()["id"]
     assert r.json()["season"] == "heating"
 
-    # 录入一条供热季测温（25℃ 达标）
+    # 编辑端点已移除（路径存在但无 PUT 方法 → 405）
+    edit_payload = {"month": "2026-12", "measure_dates": ["2026-12-05", "2026-12-15", "2026-12-25"]}
+    assert c.put(f"/api/v1/assessments/tasks/{tid}", json=edit_payload, headers=admin).status_code == 405
+
+    # 录入一条测温后：不可删除
     r = c.post(
         "/api/v1/readings",
         json={
@@ -81,39 +86,25 @@ def test_task_update_and_delete(client):
     assert r.status_code == 201 and r.json()["is_qualified"] is True
     rid = r.json()["id"]
 
-    # 非管理员不得编辑任务
-    r = c.put(
-        f"/api/v1/assessments/tasks/{tid}",
-        json={"month": "2026-12", "measure_dates": ["2026-12-05", "2026-12-15", "2026-12-25"]},
-        headers=party_b,
-    )
-    assert r.status_code == 403
+    r = c.delete(f"/api/v1/assessments/tasks/{tid}", headers=admin)
+    assert r.status_code == 400 and "已有测温记录" in r.json()["detail"]
+    session.expire_all()
+    assert session.get(Assessment, tid).is_deleted is False
 
-    # 编辑保存：月份从供热季改到供冷季，测温日期同步更新
-    r = c.put(
-        f"/api/v1/assessments/tasks/{tid}",
-        json={"month": "2026-06", "measure_dates": ["2026-06-05", "2026-06-15", "2026-06-25"]},
+    # 空任务（另一月份）可撤销
+    r2 = c.post(
+        "/api/v1/assessments/tasks",
+        json={"month": "2026-12", "measure_dates": ["2026-12-05", "2026-12-15", "2026-12-25"]},
         headers=admin,
     )
-    assert r.status_code == 200, r.text
-    assert r.json()["month"] == "2026-06" and r.json()["season"] == "cooling"
-    assert r.json()["measure_dates"] == ["2026-06-05", "2026-06-15", "2026-06-25"]
-    task = session.get(Assessment, tid)
-    assert task.measure_dates == ["2026-06-05", "2026-06-15", "2026-06-25"]
-    reading = session.get(Reading, rid)
-    assert reading.season == "cooling" and reading.is_qualified is None
-
-    # 删除任务：列表不再出现，但测温记录保留并解除绑定
-    r = c.delete(f"/api/v1/assessments/tasks/{tid}", headers=admin)
-    assert r.status_code == 204
-    assert tid not in [t["id"] for t in c.get("/api/v1/assessments/tasks").json()]
+    assert r2.status_code == 201
+    tid2 = r2.json()["id"]
+    assert c.delete(f"/api/v1/assessments/tasks/{tid2}", headers=admin).status_code == 204
     session.expire_all()
-    assert session.get(Assessment, tid).is_deleted is True
-    assert session.get(Reading, rid).is_deleted is False
-    assert session.get(Reading, rid).assess_id is None
+    assert session.get(Assessment, tid2).is_deleted is True
 
     # 明细过滤已删除任务
-    assert c.get(f"/api/v1/assessments/tasks/{tid}/items").status_code == 404
+    assert c.get(f"/api/v1/assessments/tasks/{tid2}/items").status_code == 404
 
 
 def test_reading_update_and_delete(client):

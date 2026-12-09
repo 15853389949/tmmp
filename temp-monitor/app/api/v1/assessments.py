@@ -9,14 +9,13 @@ from app.api.deps import CurrentUser, require_admin, require_roles
 from app.core.rules import UserRole
 from app.database import get_db
 from app.models import Assessment, PowerSettlement, ServiceSettlement
-from app.schemas import TaskCreateIn, TaskLockIn, TaskOut, TaskUnsealIn, TaskUpdateIn
+from app.schemas import TaskCreateIn, TaskLockIn, TaskOut, TaskUnsealIn
 from app.services.assessment import (
     create_month_task,
     delete_month_task,
     lock_task,
     summarize_assessment,
     unseal_task,
-    update_month_task,
 )
 from app.services.audit import log_action
 
@@ -57,31 +56,7 @@ def get_task(task_id: int, db: Session = Depends(get_db)):
     return _active_task(db, task_id)
 
 
-@router.put("/tasks/{task_id}", response_model=TaskOut, summary="编辑月度考核任务并保存")
-def update_task(
-    task_id: int,
-    payload: TaskUpdateIn,
-    db: Session = Depends(get_db),
-    current: CurrentUser = Depends(require_admin),
-):
-    task = _active_task(db, task_id)
-    if task.status == "已锁定":
-        raise HTTPException(status_code=400, detail="已锁定任务不可编辑")
-    try:
-        updated = update_month_task(db, task, payload.month, payload.measure_dates)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    task.updated_by = current.username
-    log_action(
-        db, operator=current.username, object_type="assessment", object_id=task_id,
-        action="edit", commit=False,
-        detail={"month": payload.month, "measure_dates": payload.measure_dates},
-    )
-    db.commit()
-    return updated
-
-
-@router.delete("/tasks/{task_id}", status_code=204, summary="删除月度考核任务")
+@router.delete("/tasks/{task_id}", status_code=204, summary="撤销空考核任务")
 def remove_task(
     task_id: int,
     db: Session = Depends(get_db),

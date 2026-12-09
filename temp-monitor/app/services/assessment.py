@@ -316,12 +316,20 @@ def unseal_task(db: Session, task: Assessment) -> Assessment:
 
 
 def delete_month_task(db: Session, task: Assessment) -> None:
-    """逻辑删除任务：任务与48条明细置删除标记，关联测温记录解绑但保留数据。
+    """撤销空任务：仅"进行中且无任何测温记录"的任务可删。
 
-    已锁定或已生成结算单的任务不允许删除，避免结算档案出现悬空引用。
+    一旦录了数据或已汇总/锁定，就不允许删除——纠错应走解封或变更流程，
+    避免已录工时作废、结算档案出现悬空引用。
     """
-    if task.status == "已锁定":
-        raise ValueError("已锁定任务不可删除")
+    if task.status != "进行中":
+        raise ValueError(f"当前状态 {task.status} 的任务不可删除，仅未录入的进行中任务可撤销")
+    has_reading = db.scalar(
+        select(Reading.id).where(
+            Reading.assess_id == task.id, Reading.is_deleted.is_(False)
+        ).limit(1)
+    )
+    if has_reading is not None:
+        raise ValueError("该任务已有测温记录，不可删除；如需纠错请解封后修改")
     for model in (ServiceSettlement, PowerSettlement):
         conditions = [model.month == task.month]
         assess_id_col = getattr(model, "assess_id", None)
