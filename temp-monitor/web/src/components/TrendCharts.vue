@@ -126,7 +126,7 @@ const bars = computed(() =>
 .grid { stroke: var(--line); stroke-width: 0.5; stroke-dasharray: 3 3; }
 .axis { fill: var(--ink-3); font-size: 11px; font-family: var(--font-num); }
 .line { fill: none; stroke: var(--primary); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.area { fill: rgba(180, 83, 9, 0.12); }
+.area { fill: var(--heat); fill-opacity: 0.12; }
 .dot.ok { fill: var(--success); }
 .dot.warn { fill: var(--warning); }
 .dot.bad { fill: var(--danger); }

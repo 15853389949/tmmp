@@ -37,7 +37,7 @@ const toast = useToastStore()
   background: var(--card);
   border-radius: 9px;
   border-left: 4px solid var(--success);
-  box-shadow: 0 10px 30px rgba(28, 25, 23, 0.2);
+  box-shadow: var(--shadow-toast);
   font-size: 13px;
   font-weight: 500;
   display: flex;

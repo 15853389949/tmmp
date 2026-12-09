@@ -36,12 +36,12 @@ const hours = computed(() => (isHeating.value ? '08:00–21:30' : '08:00–22:00
 }
 .condition-bar.heating {
   background: var(--heat-light);
-  border: 1px solid #fcd9a8;
+  border: 1px solid var(--heat-line);
   color: var(--heat-dark);
 }
 .condition-bar.cooling {
   background: var(--cool-light);
-  border: 1px solid #bae6fd;
+  border: 1px solid var(--cool-line);
   color: var(--cool-dark);
 }
 .cond-mark {

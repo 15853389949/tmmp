@@ -7,7 +7,7 @@
       </div>
     </div>
 
-    <div class="notice">
+    <div class="notice-warn">
       <b>数据边界说明：</b>本页面所有温度均来自平台导出文件，仅作人工测温的参考与佐证；达标率与结算仍以「测温录入」的人工记录为唯一依据。
     </div>
 
@@ -163,7 +163,7 @@
               <td class="num">{{ r.temp_value }}</td>
               <td>{{ r.heat_status || '—' }}</td>
               <td>{{ formatTime(r.collect_time) }}</td>
-              <td class="small">{{ r.source_file }}</td>
+              <td class="small muted">{{ r.source_file }}</td>
             </tr>
           </tbody>
         </table>
@@ -321,11 +321,8 @@ onMounted(loadAll)
 </script>
 
 <style scoped>
-.notice { background: var(--warning-light); border: 1px solid #fde68a; color: #854d0e; padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 13px; }
-.import-result { margin-top: 10px; padding: 8px 12px; background: var(--cool-light); border-radius: 6px; font-size: 13px; color: var(--cool-dark); }
+.import-result { margin-top: 10px; padding: 8px 12px; background: var(--cool-light); border-radius: var(--radius-md); font-size: var(--fs-sm); color: var(--cool-dark); }
 .check-line { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
 .filter-row { align-items: flex-end; }
-.mt-14 { margin-top: 14px; }
 .map-form { margin-bottom: 12px; }
-.small { font-size: 12px; color: var(--ink-3); }
 </style>
