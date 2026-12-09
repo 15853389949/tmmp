@@ -36,22 +36,22 @@
       <h3 class="card-title">业务办理入口</h3>
       <div class="stat-grid">
         <RouterLink to="/readings" class="stat-card cursor-pointer">
-          <div class="label">① 测温录入</div>
+          <div class="label">测温录入</div>
           <div class="value fs-16">导入本月测温数据 →</div>
           <div class="foot">单条录入 / Excel / CSV 批量导入</div>
         </RouterLink>
         <RouterLink to="/assessments" class="stat-card cursor-pointer">
-          <div class="label">② 月度考核</div>
+          <div class="label">月度考核</div>
           <div class="value fs-16">生成任务并汇总核算 →</div>
           <div class="foot">固定每月 3 次共 48 条明细</div>
         </RouterLink>
         <RouterLink to="/settlements" class="stat-card cursor-pointer">
-          <div class="label">③ 结算管理</div>
+          <div class="label">结算管理</div>
           <div class="value fs-16">生成结算单并流转 →</div>
           <div class="foot">服务费 / 电费结算与锁定</div>
         </RouterLink>
         <RouterLink to="/reports" class="stat-card cursor-pointer">
-          <div class="label">④ 历史报表</div>
+          <div class="label">历史报表</div>
           <div class="value fs-16">查询档案与导出 →</div>
           <div class="foot">考核 / 结算 / 审计日志</div>
         </RouterLink>

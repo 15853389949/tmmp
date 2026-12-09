@@ -115,29 +115,25 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
   flex-direction: column;
   justify-content: center;
   color: var(--on-dark);
-  background:
-    radial-gradient(circle at 20% 20%, rgba(180, 83, 9, 0.28), transparent 45%),
-    radial-gradient(circle at 80% 80%, rgba(14, 116, 144, 0.30), transparent 45%),
-    linear-gradient(135deg, var(--sidebar) 0%, var(--sidebar-2) 100%);
-  overflow: hidden;
+  background: var(--sidebar);
 }
-.login-hero::after {
+/* 冷热双态色带：供热铜 / 供冷青，对应平台两种工况，替代无语义的渐变光晕 */
+.login-hero::before {
   content: '';
   position: absolute;
-  width: 520px; height: 520px;
-  right: -160px; top: -160px;
-  border: 1px solid var(--on-dark-line);
-  border-radius: 50%;
+  left: 0; top: 0; bottom: 0;
+  width: 6px;
+  background: linear-gradient(to bottom, var(--heat) 0 50%, var(--cool) 50% 100%);
 }
 .login-hero h1 { font-size: 40px; margin: 0 0 12px; letter-spacing: 1px; }
-.login-hero .sub { font-size: 17px; color: var(--heat-accent); margin-bottom: 40px; }
+.login-hero .sub { font-size: var(--fs-lg); color: var(--heat-accent); margin-bottom: 40px; }
 .login-hero .features { display: grid; gap: 18px; max-width: 460px; }
 .login-hero .feature { display: flex; gap: 12px; align-items: flex-start; color: var(--on-dark-2); line-height: 1.6; }
 .login-hero .feature .dot {
   flex: none; width: 8px; height: 8px; border-radius: 50%;
   background: var(--heat-dot); margin-top: 8px;
 }
-.login-hero .footer-note { margin-top: 48px; color: var(--on-dark-3); font-size: 13px; }
+.login-hero .footer-note { margin-top: 48px; color: var(--on-dark-3); font-size: var(--fs-sm); }
 .login-panel {
   background: var(--card);
   display: flex; align-items: center; justify-content: center;
@@ -186,8 +182,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
   color: var(--on-dark); font-weight: 700; font-size: 16px;
 }
 .sidebar .brand .logo {
-  width: 30px; height: 30px; border-radius: 8px; flex: none;
-  background: linear-gradient(135deg, var(--heat), var(--cool));
+  width: 30px; height: 30px; border-radius: var(--sp-3); flex: none;
+  background: var(--heat);
   display: grid; place-items: center; font-size: 15px;
 }
 .sidebar .brand .logo svg { width: 18px; height: 18px; }

@@ -32,7 +32,7 @@
       </div>
     </div>
 
-    <div class="card card-pad">
+    <div class="card card-pad ledger">
       <h3 class="card-title">服务费结算单</h3>
       <div v-if="auth.isPartyB">
         <div class="inline-form">
@@ -75,7 +75,7 @@
       </div>
     </div>
 
-    <div class="card card-pad">
+    <div class="card card-pad ledger">
       <h3 class="card-title">转供电费结算单</h3>
       <div v-if="auth.isPartyB">
         <div class="inline-form">

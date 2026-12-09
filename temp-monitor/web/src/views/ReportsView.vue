@@ -8,7 +8,7 @@
       <button class="btn" @click="exportCsv">导出考核档案 CSV</button>
     </div>
 
-    <div class="card card-pad">
+    <div class="card card-pad ledger">
       <h3 class="card-title">历史考核档案</h3>
       <SkeletonTable v-if="loading" :rows="5" :cols="6" label="考核档案加载中" />
       <div v-else class="table-wrap">
@@ -29,7 +29,7 @@
       </div>
     </div>
 
-    <div class="card card-pad">
+    <div class="card card-pad ledger">
       <h3 class="card-title">历史结算档案</h3>
       <div class="grid-2">
         <div>
@@ -65,7 +65,7 @@
       </div>
     </div>
 
-    <div class="card card-pad">
+    <div class="card card-pad ledger">
       <h3 class="card-title">测点变更历史</h3>
       <div class="table-wrap">
         <table class="tbl">
@@ -81,7 +81,7 @@
       </div>
     </div>
 
-    <div class="card card-pad" v-if="auth.isAdmin">
+    <div class="card card-pad ledger" v-if="auth.isAdmin">
       <h3 class="card-title">审计日志（写操作留痕）</h3>
       <div class="inline-form mb-12">
         <div class="form-field"><label>按操作人筛选</label><input v-model="operator" placeholder="如 admin" @keyup.enter="loadAudit" /></div>

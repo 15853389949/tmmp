@@ -38,7 +38,7 @@
     </div>
 
     <!-- 批次概览 -->
-    <div class="card card-pad">
+    <div class="card card-pad ledger">
       <h3 class="card-title">导入批次（{{ batches.length }}）</h3>
       <div v-if="!batches.length" class="empty">暂无导入记录</div>
       <div v-else class="table-wrap">
@@ -61,7 +61,7 @@
     </div>
 
     <!-- 待映射区 -->
-    <div class="card card-pad" v-if="unmapped.length">
+    <div class="card card-pad ledger" v-if="unmapped.length">
       <h3 class="card-title">待映射房间（{{ unmapped.length }}）</h3>
       <p class="muted small">以下房间无法自动识别测点，请人工指定。指定后会自动建立"房间名称 → 测点"映射。</p>
       <div class="table-wrap">
@@ -86,7 +86,7 @@
     </div>
 
     <!-- 映射维护区 -->
-    <div class="card card-pad">
+    <div class="card card-pad ledger">
       <h3 class="card-title">测点映射（{{ mappings.length }}）</h3>
       <p class="muted small">房间名称或定位键（如 B1-W）→ 测点。人工映射（manual）优先于自动映射（auto）。</p>
       <ActionToolbar :actions="mapToolbar" @action="onMapToolbar" hint="选中映射行后可编辑或删除" />
@@ -134,7 +134,7 @@
     </div>
 
     <!-- 监测明细 + 趋势图 -->
-    <div class="card card-pad">
+    <div class="card card-pad ledger">
       <h3 class="card-title">监测明细（{{ filteredReadings.length }}）</h3>
       <div class="inline-form filter-row">
         <div class="form-field">
