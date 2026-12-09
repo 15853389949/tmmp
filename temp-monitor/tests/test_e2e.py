@@ -134,6 +134,11 @@ def test_full_business_loop(client):
                   json={"action": "confirm"}, headers=hb).status_code == 403
     assert c.post(f"/api/v1/settlements/service/{sid}/transition",
                   json={"action": "confirm"}, headers=hpa).json()["status"] == "已确认"
+    # 先锁任务、后锁结算单：任务未锁定时结算单锁定被拒
+    assert c.post(f"/api/v1/settlements/service/{sid}/transition",
+                  json={"action": "lock"}, headers=hpa).status_code == 409
+    assert c.post(f"/api/v1/assessments/tasks/{tid}/lock",
+                  json={}, headers=hpa).json()["status"] == "已锁定"
     assert c.post(f"/api/v1/settlements/service/{sid}/transition",
                   json={"action": "lock"}, headers=hpa).json()["status"] == "已锁定"
     # 锁定后不可修改

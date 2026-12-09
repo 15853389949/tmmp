@@ -133,6 +133,14 @@ def _transition(db, kind, settlement_id, payload, current):
     elif payload.action == "lock":
         if current.role not in ("party_a", "admin"):
             raise HTTPException(status_code=403, detail="仅甲方或管理员可锁定")
+        # 先锁任务、后锁结算单：任务未锁定时结算单不可锁定
+        if s.assess_id:
+            task = db.get(Assessment, s.assess_id)
+            if task is not None and not task.is_deleted and task.status != "已锁定":
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"考核任务当前为「{task.status}」，须先锁定任务才能锁定结算单",
+                )
         if payload.sign_file_id is not None:
             s.sign_file_id = payload.sign_file_id
         s.status = "已锁定"
