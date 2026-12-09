@@ -128,7 +128,9 @@
           暂无测温记录<br />
           <span class="muted small">在上方选择考核任务后逐条录入，或用「批量导入」一次性导入 Excel / CSV</span>
         </div>
-        <p v-if="filteredReadings.length > 200" class="muted small">仅显示前 200 条，共 {{ filteredReadings.length }} 条。</p>
+        <p v-if="filteredReadings.length > 200" class="muted small">
+          仅显示前 200 条，共 {{ filteredReadings.length }} 条；可在上方切换考核任务查看对应记录。
+        </p>
       </div>
     </div>
   </div>

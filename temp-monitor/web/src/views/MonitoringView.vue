@@ -168,6 +168,9 @@
           </tbody>
         </table>
         <div v-if="!filteredReadings.length" class="empty">暂无监测数据，请先导入平台导出文件</div>
+        <p v-if="filteredReadings.length > 300" class="muted small">
+          仅显示前 300 条，共 {{ filteredReadings.length }} 条；可用上方「按测点筛选」查看指定测点。
+        </p>
       </div>
     </div>
   </div>

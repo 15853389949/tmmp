@@ -318,6 +318,15 @@ table.tbl tbody tr.row-active .ref-col { background: var(--ref-bg-active); }
 .cursor-pointer { cursor: pointer; }
 .fs-16 { font-size: 16px; }
 
+/* 尊重系统减弱动效偏好：兜底收敛全站过渡（组件内 animation 已有各自覆盖） */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
 /* 响应式 */
 @media (max-width: 900px) {
   .login-page { grid-template-columns: 1fr; }
