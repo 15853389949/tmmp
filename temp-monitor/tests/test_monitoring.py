@@ -216,19 +216,19 @@ def test_api_import_and_queries(client, seeded_points):
 
 def test_api_mapping_permissions(client, seeded_points):
     admin = _token(client, "admin")
-    party_b = _token(client, "party_b", "partyB123")
-    # 乙方可导入
+    party_a = _token(client, "party_a", "partyA123")
+    # 甲方业务账号可导入
     content = _xls_bytes()
     r = client.post(
         "/api/v1/monitoring/import",
         files={"file": ("数据查询.xls", content, "application/vnd.ms-excel")},
-        data={"mode": "skip"}, headers=party_b,
+        data={"mode": "skip"}, headers=party_a,
     )
     assert r.status_code == 200
-    # 乙方不可维护映射
+    # 甲方业务账号不可维护映射（映射仅管理员）
     r = client.post(
         "/api/v1/monitoring/mappings",
-        json={"match_key": "X", "point_no": "T01", "enabled": True}, headers=party_b,
+        json={"match_key": "X", "point_no": "T01", "enabled": True}, headers=party_a,
     )
     assert r.status_code == 403
     # 管理员可维护映射

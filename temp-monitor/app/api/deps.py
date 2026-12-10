@@ -1,6 +1,6 @@
 """API 公共依赖：本地 JWT 鉴权 + 角色校验。
 
-项目仅本地运行，账号存于本地 sys_user 表；角色区分管理员/甲方/乙方，
+项目仅本地运行，账号存于本地 sys_user 表；角色为管理员/甲方（同一甲方主体的两个入口），
 对应开发文档第八章权限矩阵。
 """
 from __future__ import annotations
@@ -84,5 +84,4 @@ def require_roles(*roles: UserRole):
 # 常用角色组合
 require_admin = require_roles(UserRole.ADMIN)
 require_party_a = require_roles(UserRole.PARTY_A)
-require_party_b = require_roles(UserRole.PARTY_B)
-require_any_member = require_roles(UserRole.ADMIN, UserRole.PARTY_A, UserRole.PARTY_B)
+require_any_member = require_roles(UserRole.ADMIN, UserRole.PARTY_A)

@@ -24,8 +24,8 @@ from app.services.audit import log_action
 
 router = APIRouter()
 
-# 汇总定结果与锁定任务：甲方或管理员（乙方录数据，不参与定结果）
-require_confirmer = require_roles(UserRole.PARTY_A, UserRole.ADMIN)
+# 汇总定结果与锁定任务：管理员或甲方（同一甲方主体的内部复核留痕）
+require_confirmer = require_roles(UserRole.ADMIN, UserRole.PARTY_A)
 
 
 def _active_task(db: Session, task_id: int) -> Assessment:
@@ -140,7 +140,7 @@ def summarize(
     db: Session = Depends(get_db),
     current: CurrentUser = Depends(require_confirmer),
 ):
-    """汇总核算：仅甲方或管理员可定结果，乙方录的数据不能由乙方自己确认。"""
+    """汇总核算：仅管理员或甲方可定结果（同一甲方主体的内部复核留痕）。"""
     _active_task(db, task_id)
     try:
         result = summarize_assessment(db, task_id)

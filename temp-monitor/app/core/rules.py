@@ -24,9 +24,8 @@ class PointType(str, Enum):
 
 class UserRole(str, Enum):
     """本地账号角色（对应开发文档第八章权限矩阵）"""
-    ADMIN = "admin"       # 系统管理员：配置、账号、全量权限
-    PARTY_A = "party_a"   # 甲方（用能方）：考核确认、结算审核、查询
-    PARTY_B = "party_b"   # 乙方（供能服务商）：测温录入、结算发起、查询
+    ADMIN = "admin"       # 管理员：系统配置、账号、全量权限（偏系统配置）
+    PARTY_A = "party_a"   # 甲方（用能方）：考核确认、结算审核、查询（偏业务办理）
 
 
 @dataclass(frozen=True)

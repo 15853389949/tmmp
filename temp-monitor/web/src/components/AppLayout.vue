@@ -77,7 +77,7 @@ const auth = useAuthStore()
 
 const currentTitle = computed(() => (route.meta.title as string) || '温度监测管理平台')
 const roleLabel = computed(() => {
-  const map: Record<string, string> = { admin: '管理员', party_a: '甲方（用能方）', party_b: '乙方（供能方）' }
+  const map: Record<string, string> = { admin: '管理员（系统配置）', party_a: '甲方（业务办理）' }
   return map[auth.role] || auth.role || '用户'
 })
 

@@ -59,9 +59,8 @@ def ensure_monitor_mappings(db: Session) -> None:
 def ensure_defaults(db: Session) -> None:
     """幂等初始化：账号与 sys_config 默认值。"""
     settings = get_settings()
-    _ensure_user(db, "admin", UserRole.ADMIN.value, "系统管理员", settings.init_admin_password)
-    _ensure_user(db, "party_a", UserRole.PARTY_A.value, "甲方（用能方）", settings.init_party_a_password)
-    _ensure_user(db, "party_b", UserRole.PARTY_B.value, "乙方（供能服务商）", settings.init_party_b_password)
+    _ensure_user(db, "admin", UserRole.ADMIN.value, "管理员（偏系统配置）", settings.init_admin_password)
+    _ensure_user(db, "party_a", UserRole.PARTY_A.value, "甲方（偏业务办理）", settings.init_party_a_password)
 
     defaults = {
         "base_service_fee": "205000.00",

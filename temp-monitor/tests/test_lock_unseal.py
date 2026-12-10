@@ -67,7 +67,7 @@ def _make_task(c, admin, dates=None):
     return r.json()["id"]
 
 
-def _full_readings(c, party_b, task_id, temp="20"):
+def _full_readings(c, recorder, task_id, temp="20"):
     nos = [f"T{i:02d}" for i in range(1, 15)] + ["G01", "G02"]
     for seq, day in enumerate([5, 15, 25], start=1):
         for i, no in enumerate(nos, start=1):
@@ -81,7 +81,7 @@ def _full_readings(c, party_b, task_id, temp="20"):
                 payload["compliance"] = "符合"
             else:
                 payload["temp_value"] = temp
-            r = c.post("/api/v1/readings", json=payload, headers=party_b)
+            r = c.post("/api/v1/readings", json=payload, headers=recorder)
             assert r.status_code == 201, r.text
             if seq == 1 and i == 1:
                 first_id = r.json()["id"]
@@ -91,14 +91,13 @@ def _full_readings(c, party_b, task_id, temp="20"):
 def test_reading_gate_and_unseal(client):
     c, session = client
     admin = login(c, "admin", "admin123")
-    party_b = login(c, "party_b", "partyB123")
     party_a = login(c, "party_a", "partyA123")
 
     tid = _make_task(c, admin)
-    rid = _full_readings(c, party_b, tid)
+    rid = _full_readings(c, party_a, tid)
 
-    # 乙方汇总被拒：仅甲方/管理员可定结果
-    assert c.post(f"/api/v1/assessments/tasks/{tid}/summarize", headers=party_b).status_code == 403
+    # 未登录用户汇总被拒（写操作需鉴权）
+    assert c.post(f"/api/v1/assessments/tasks/{tid}/summarize").status_code == 403
 
     r = c.post(f"/api/v1/assessments/tasks/{tid}/summarize", headers=party_a)
     assert r.status_code == 200 and r.json()["status"] == "待签字"
@@ -108,12 +107,12 @@ def test_reading_gate_and_unseal(client):
         "point_no": "T01", "measure_time": "2026-11-05T10:00:00",
         "measure_seq": 1, "temp_value": "22", "assess_id": tid,
     }
-    assert c.put(f"/api/v1/readings/{rid}", json=payload, headers=party_b).status_code == 409
-    assert c.delete(f"/api/v1/readings/{rid}", headers=party_b).status_code == 409
+    assert c.put(f"/api/v1/readings/{rid}", json=payload, headers=party_a).status_code == 409
+    assert c.delete(f"/api/v1/readings/{rid}", headers=party_a).status_code == 409
 
-    # 乙方不能解封；解封原因必填
+    # 未登录不能解封；解封原因必填
     assert c.post(f"/api/v1/assessments/tasks/{tid}/unseal",
-                  json={"reason": "改错了"}, headers=party_b).status_code == 403
+                  json={"reason": "改错了"}).status_code == 403
     assert c.post(f"/api/v1/assessments/tasks/{tid}/unseal",
                   json={"reason": ""}, headers=party_a).status_code == 422
 
@@ -122,7 +121,7 @@ def test_reading_gate_and_unseal(client):
     assert r.status_code == 200 and r.json()["status"] == "进行中"
 
     # 解封后可改测温
-    r = c.put(f"/api/v1/readings/{rid}", json=payload, headers=party_b)
+    r = c.put(f"/api/v1/readings/{rid}", json=payload, headers=party_a)
     assert r.status_code == 200 and r.json()["temp_value"] == "22.00"
 
     # 审计日志记录了原因
@@ -134,15 +133,14 @@ def test_reading_gate_and_unseal(client):
 def test_settlement_locked_blocks_unseal(client):
     c, session = client
     admin = login(c, "admin", "admin123")
-    party_b = login(c, "party_b", "partyB123")
     party_a = login(c, "party_a", "partyA123")
 
     tid = _make_task(c, admin)
-    _full_readings(c, party_b, tid)
+    _full_readings(c, party_a, tid)
     c.post(f"/api/v1/assessments/tasks/{tid}/summarize", headers=party_a)
 
-    # 生成服务费结算单（乙方生成）
-    r = c.post("/api/v1/settlements/service", json={"month": "2026-11"}, headers=party_b)
+    # 生成服务费结算单（甲方业务账号生成）
+    r = c.post("/api/v1/settlements/service", json={"month": "2026-11"}, headers=party_a)
     assert r.status_code == 201, r.text
     sid = r.json()["id"]
 

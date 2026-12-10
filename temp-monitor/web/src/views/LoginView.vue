@@ -15,7 +15,7 @@
     <section class="login-panel">
       <div class="login-box">
         <h2>账号登录</h2>
-        <p class="hint">请使用分配的本地账号登录以办理业务</p>
+        <p class="hint">请使用分配的本地账号登录以办理业务。本系统由甲方使用：管理员偏系统配置，甲方账号偏业务办理。</p>
 
         <div v-if="error" class="msg-error">{{ error }}</div>
 
@@ -34,10 +34,9 @@
         </form>
 
         <div class="demo-accounts" v-if="showDemo">
-          <b>演示账号（仅本地默认）：</b><br />
-          管理员 <code>admin</code> / <code>admin123</code><br />
-          甲方 <code>party_a</code> / <code>partyA123</code><br />
-          乙方 <code>party_b</code> / <code>partyB123</code>
+          <b>本地默认账号（均属甲方，同一主体，按职责分工使用）：</b><br />
+          <code>admin</code> / <code>admin123</code> — 偏系统配置：测点档案、系统配置、审计日志<br />
+          <code>party_a</code> / <code>partyA123</code> — 偏业务办理：考核汇总、结算确认与锁定
         </div>
         <p class="demo-hint" v-else>初始账号由管理员在服务端配置；忘记密码请联系系统管理员。</p>
       </div>

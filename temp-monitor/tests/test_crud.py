@@ -59,7 +59,7 @@ def test_task_update_removed_and_delete_tightened(client):
     """阶段三：编辑端点已移除；仅有测温记录的任务不可删；空任务可撤销。"""
     c, session = client
     admin = login(c, "admin", "admin123")
-    party_b = login(c, "party_b", "partyB123")
+    party_a = login(c, "party_a", "partyA123")
 
     r = c.post(
         "/api/v1/assessments/tasks",
@@ -82,7 +82,7 @@ def test_task_update_removed_and_delete_tightened(client):
             "point_no": "T01", "measure_time": "2026-11-05T10:00:00",
             "measure_seq": 1, "temp_value": "25", "assess_id": tid,
         },
-        headers=party_b,
+        headers=party_a,
     )
     assert r.status_code == 201 and r.json()["is_qualified"] is True
     rid = r.json()["id"]
@@ -111,7 +111,7 @@ def test_task_update_removed_and_delete_tightened(client):
 
 def test_reading_update_and_delete(client):
     c, session = client
-    party_b = login(c, "party_b", "partyB123")
+    party_a = login(c, "party_a", "partyA123")
 
     r = c.post(
         "/api/v1/readings",
@@ -119,7 +119,7 @@ def test_reading_update_and_delete(client):
             "point_no": "T01", "measure_time": "2026-11-05T10:00:00",
             "measure_seq": 1, "temp_value": "15",  # 供热季不达标
         },
-        headers=party_b,
+        headers=party_a,
     )
     assert r.status_code == 201 and r.json()["is_qualified"] is False
     rid = r.json()["id"]
@@ -131,14 +131,14 @@ def test_reading_update_and_delete(client):
             "point_no": "T01", "measure_time": "2026-11-05T10:00:00",
             "measure_seq": 1, "temp_value": "22",
         },
-        headers=party_b,
+        headers=party_a,
     )
     assert r.status_code == 200, r.text
     assert r.json()["id"] == rid and r.json()["is_qualified"] is True
     assert r.json()["temp_value"] == "22.00"
 
     # 删除后列表不再出现（逻辑删除，数据仍在库）
-    r = c.delete(f"/api/v1/readings/{rid}", headers=party_b)
+    r = c.delete(f"/api/v1/readings/{rid}", headers=party_a)
     assert r.status_code == 204
     assert rid not in [x["id"] for x in c.get("/api/v1/readings").json()]
     session.expire_all()
@@ -147,6 +147,6 @@ def test_reading_update_and_delete(client):
     r = c.put(
         f"/api/v1/readings/{rid}",
         json={"point_no": "T01", "measure_time": "2026-11-05T10:00:00", "measure_seq": 1},
-        headers=party_b,
+        headers=party_a,
     )
     assert r.status_code == 404

@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
-    CurrentUser, require_admin, require_any_member, require_party_a, require_party_b, require_roles,
+    CurrentUser, require_admin, require_any_member, require_party_a, require_roles,
 )
 from app.core.rules import UserRole
 from app.core.money import to_chinese_amount
@@ -64,7 +64,7 @@ def _serialize(s, kind: str) -> dict:
     return data
 
 
-require_settlement_creator = require_roles(UserRole.PARTY_B, UserRole.ADMIN)
+require_settlement_creator = require_roles(UserRole.ADMIN, UserRole.PARTY_A)
 
 
 @router.post("/service", status_code=201, summary="生成服务费结算单")
@@ -90,7 +90,7 @@ def list_service(db: Session = Depends(get_db)):
 
 
 @router.post("/power", status_code=201, summary="生成转供电费结算单")
-def gen_power(payload: PowerSettleIn, db: Session = Depends(get_db), current: CurrentUser = Depends(require_party_b)):
+def gen_power(payload: PowerSettleIn, db: Session = Depends(get_db), current: CurrentUser = Depends(require_settlement_creator)):
     try:
         s = create_power_settlement(
             db, month=payload.month,
@@ -133,8 +133,8 @@ def _transition(db, kind, settlement_id, payload, current):
         new_status = flow.get(s.status, {}).get("confirm")
         if new_status is None:
             raise HTTPException(status_code=409, detail=f"当前状态 {s.status} 不允许确认")
-        if current.role != "party_a":
-            raise HTTPException(status_code=403, detail="仅甲方可确认结算单")
+        if current.role not in ("party_a", "admin"):
+            raise HTTPException(status_code=403, detail="仅甲方或管理员可确认结算单")
         s.status = new_status
     elif payload.action == "lock":
         if current.role not in ("party_a", "admin"):

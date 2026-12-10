@@ -36,7 +36,6 @@ export const useAuthStore = defineStore('auth', () => {
   const can = (...roles: string[]) => roles.includes(role.value)
   const isAdmin = computed(() => role.value === 'admin')
   const isPartyA = computed(() => role.value === 'party_a')
-  const isPartyB = computed(() => role.value === 'party_b')
 
-  return { user, token, isLoggedIn, role, displayName, login, logout, can, isAdmin, isPartyA, isPartyB }
+  return { user, token, isLoggedIn, role, displayName, login, logout, can, isAdmin, isPartyA }
 })

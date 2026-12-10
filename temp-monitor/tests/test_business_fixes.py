@@ -98,20 +98,20 @@ def test_task_service_period_and_season_manual():
 def test_duplicate_and_progress():
     c, _ = _client()
     admin = _login(c, "admin", "admin123")
-    party_b = _login(c, "party_b", "partyB123")
+    party_a = _login(c, "party_a", "partyA123")
     task = _make_task(c, admin)
     tid = task["id"]
     url = "/api/v1/readings"
 
     payload = dict(_reading("T01", 1, 20), assess_id=tid)
-    assert c.post(url, json=payload, headers=party_b).status_code == 201
-    dup = c.post(url, json=payload, headers=party_b)
+    assert c.post(url, json=payload, headers=party_a).status_code == 201
+    dup = c.post(url, json=payload, headers=party_a)
     assert dup.status_code == 400 and "重复" in dup.json()["detail"]
 
     # 空间测点空温度 → 400
     invalid = {"point_no": "T02", "measure_time": "2026-11-20T10:00:00",
                "measure_seq": 1, "assess_id": tid}
-    assert c.post(url, json=invalid, headers=party_b).status_code == 400
+    assert c.post(url, json=invalid, headers=party_a).status_code == 400
 
     # 进度：第1次只录了 1 条
     p = c.get(f"/api/v1/assessments/tasks/{tid}/progress").json()
@@ -120,7 +120,7 @@ def test_duplicate_and_progress():
 
     # 录满第1轮 16 条 → 进度完成，任务未完成
     for no in [f"T{i:02d}" for i in range(2, 15)] + ["G01", "G02"]:
-        assert c.post(url, json=dict(_reading(no, 1, 20), assess_id=tid), headers=party_b).status_code == 201
+        assert c.post(url, json=dict(_reading(no, 1, 20), assess_id=tid), headers=party_a).status_code == 201
     p = c.get(f"/api/v1/assessments/tasks/{tid}/progress").json()
     assert p["rounds"][0]["completed"] and not p["all_completed"]
 
@@ -131,7 +131,7 @@ def test_duplicate_and_progress():
 def test_import_whole_file_reject_on_duplicate():
     c, _ = _client()
     admin = _login(c, "admin", "admin123")
-    party_b = _login(c, "party_b", "partyB123")
+    party_a = _login(c, "party_a", "partyA123")
     tid = _make_task(c, admin)["id"]
 
     def build(rows):
@@ -148,7 +148,7 @@ def test_import_whole_file_reject_on_duplicate():
     r = c.post(
         f"/api/v1/readings/import?assess_id={tid}",
         files={"file": ("ok.xlsx", build(good), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
-        headers=party_b,
+        headers=party_a,
     )
     assert r.status_code == 200 and r.json()["imported"] == 1
 
@@ -160,7 +160,7 @@ def test_import_whole_file_reject_on_duplicate():
     r = c.post(
         f"/api/v1/readings/import?assess_id={tid}",
         files={"file": ("dup.xlsx", build(dup_rows), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
-        headers=party_b,
+        headers=party_a,
     )
     assert r.status_code == 400 and "整单拒绝" in r.json()["detail"]
     assert c.get(f"/api/v1/readings?assess_id={tid}").json().__len__() == 1
@@ -169,7 +169,6 @@ def test_import_whole_file_reject_on_duplicate():
 def test_admin_can_create_service_settlement_and_csv_percent():
     c, _ = _client()
     admin = _login(c, "admin", "admin123")
-    party_b = _login(c, "party_b", "partyB123")
     party_a = _login(c, "party_a", "partyA123")
     tid = _make_task(c, admin)["id"]
 
@@ -179,15 +178,14 @@ def test_admin_can_create_service_settlement_and_csv_percent():
     for seq, day in enumerate(days, start=1):
         for no in nos:
             payload = _reading(no, seq, day)
-            r = c.post("/api/v1/readings", json=dict(payload, assess_id=tid), headers=party_b)
+            r = c.post("/api/v1/readings", json=dict(payload, assess_id=tid), headers=party_a)
             assert r.status_code == 201, r.text
 
     result = c.post(f"/api/v1/assessments/tasks/{tid}/summarize", headers=admin)
     assert result.status_code == 200 and result.json()["pass_rate"] == "1.000000"
 
-    # 甲方不可生成，管理员可生成
-    assert c.post("/api/v1/settlements/service", json={"month": "2026-12"}, headers=party_a).status_code == 403
-    r = c.post("/api/v1/settlements/service", json={"month": "2026-12"}, headers=admin)
+    # 甲方业务账号可生成（与管理账号同权限，同一甲方主体）
+    r = c.post("/api/v1/settlements/service", json={"month": "2026-12"}, headers=party_a)
     assert r.status_code == 201, r.text
     assert r.json()["pass_rate"] == "1.000000"
 

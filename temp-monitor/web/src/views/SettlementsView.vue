@@ -34,7 +34,7 @@
 
     <div class="card card-pad ledger">
       <h3 class="card-title">服务费结算单</h3>
-      <div v-if="auth.isPartyB || auth.isAdmin">
+      <div v-if="auth.isAdmin || auth.isPartyA">
         <div class="inline-form">
           <div class="form-field"><label>结算月份</label><input v-model="serviceForm.month" type="month" /></div>
           <div class="form-field"><label>其他扣减（元）</label><input v-model="serviceForm.other_deduct_amount" placeholder="0" /></div>
@@ -43,6 +43,17 @@
         </div>
       </div>
       <ActionToolbar class="mt-14" :actions="serviceToolbarActions" @action="onServiceAction" />
+      <div v-if="selectedService && selectedService.status !== '已锁定'" class="inline-form mt-14 sign-row">
+        <div class="form-field mw-180">
+          <label>签字件附件ID</label>
+          <input v-model.number="serviceSignFileId" type="number" min="1" placeholder="上传后自动填，或手动输入" />
+        </div>
+        <div class="form-field flex-1">
+          <label>上传签字件（需先选中结算单）</label>
+          <input type="file" accept="image/*,.pdf" @change="onServiceSignFile" />
+        </div>
+        <span class="muted small">锁定时自动归档到该结算单</span>
+      </div>
       <div class="table-wrap">
         <table class="tbl">
           <thead><tr><th scope="col">月份</th><th scope="col" class="num">达标率</th><th scope="col" class="num">扣费率</th><th scope="col" class="num">应付金额</th><th scope="col">状态</th><th scope="col">签字件</th></tr></thead>
@@ -70,15 +81,15 @@
         </table>
         <div v-if="!serviceList.length" class="empty">
           暂无服务费结算单<br />
-          <span v-if="auth.isPartyB || auth.isAdmin" class="muted small">在上方选择结算月份后点击「生成结算单」</span>
-          <span v-else class="muted small">仅乙方或管理员可生成服务费结算单，甲方负责确认与锁定</span>
+          <span v-if="auth.isAdmin || auth.isPartyA" class="muted small">在上方选择结算月份后点击「生成结算单」</span>
+          <span v-else class="muted small">当前账号无生成权限，请联系管理员</span>
         </div>
       </div>
     </div>
 
     <div class="card card-pad ledger">
       <h3 class="card-title">转供电费结算单</h3>
-      <div v-if="auth.isPartyB">
+      <div v-if="auth.isAdmin || auth.isPartyA">
         <div class="inline-form">
           <div class="form-field"><label>结算月份</label><input v-model="powerForm.month" type="month" /></div>
           <div class="form-field"><label>甲方电价</label><input v-model="powerForm.party_a_price" placeholder="0.8" /></div>
@@ -90,6 +101,17 @@
         </div>
       </div>
       <ActionToolbar class="mt-14" :actions="powerToolbarActions" @action="onPowerAction" />
+      <div v-if="selectedPower && selectedPower.status !== '已锁定'" class="inline-form mt-14 sign-row">
+        <div class="form-field mw-180">
+          <label>签字件附件ID</label>
+          <input v-model.number="powerSignFileId" type="number" min="1" placeholder="上传后自动填，或手动输入" />
+        </div>
+        <div class="form-field flex-1">
+          <label>上传签字件（需先选中结算单）</label>
+          <input type="file" accept="image/*,.pdf" @change="onPowerSignFile" />
+        </div>
+        <span class="muted small">锁定时自动归档到该结算单</span>
+      </div>
       <div class="table-wrap">
         <table class="tbl">
           <thead><tr><th scope="col">月份</th><th scope="col" class="num">用电量</th><th scope="col" class="num">乙方电价</th><th scope="col" class="num">应付金额</th><th scope="col">账单号</th><th scope="col">状态</th></tr></thead>
@@ -124,6 +146,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { calculationApi, settlementsApi } from '@/api'
+import { attachmentsApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
 import ActionToolbar from '@/components/ActionToolbar.vue'
@@ -156,13 +179,35 @@ const selectedServiceId = ref<number | null>(null)
 const selectedPowerId = ref<number | null>(null)
 const selectedService = computed(() => serviceList.value.find((s) => s.id === selectedServiceId.value) ?? null)
 const selectedPower = computed(() => powerList.value.find((p) => p.id === selectedPowerId.value) ?? null)
+const serviceSignFileId = ref<number | null>(null)
+const powerSignFileId = ref<number | null>(null)
+
+async function uploadSignFile(e: Event, bizType: string, bizId: number | null, target: { value: number | null }) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file || bizId === null) return
+  try {
+    const { data } = await attachmentsApi.upload(bizType, bizId, file)
+    target.value = data.id
+    toast.success(`签字件已上传（附件 #${data.id}），锁定时将自动归档`)
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '签字件上传失败')
+  } finally {
+    input.value = ''
+  }
+}
+function onServiceSignFile(e: Event) {
+  return uploadSignFile(e, 'service_settlement', selectedServiceId.value, serviceSignFileId)
+}
+function onPowerSignFile(e: Event) {
+  return uploadSignFile(e, 'power_settlement', selectedPowerId.value, powerSignFileId)
+}
 
 function transitionActions(selected: Settle | null): ToolbarAction[] {
   const actions: ToolbarAction[] = []
   if (!selected) return actions
-  if (selected.status === '待确认') {
-    actions.push({ key: 'submit', label: '提交' })
-    if (auth.isPartyA) actions.push({ key: 'confirm', label: '甲方确认', variant: 'primary' })
+  if (selected.status === '待确认' && (auth.isPartyA || auth.isAdmin)) {
+    actions.push({ key: 'confirm', label: '确认', variant: 'primary' })
   }
   if (selected.status === '已确认' && (auth.isPartyA || auth.isAdmin)) {
     actions.push({ key: 'lock', label: '锁定', variant: 'primary' })
@@ -174,10 +219,10 @@ const serviceToolbarActions = computed(() => transitionActions(selectedService.v
 const powerToolbarActions = computed(() => transitionActions(selectedPower.value))
 
 function onServiceAction(key: string) {
-  if (selectedService.value) onTransition('service', selectedService.value, key)
+  if (selectedService.value) onTransition('service', selectedService.value, key, serviceSignFileId.value)
 }
 function onPowerAction(key: string) {
-  if (selectedPower.value) onTransition('power', selectedPower.value, key)
+  if (selectedPower.value) onTransition('power', selectedPower.value, key, powerSignFileId.value)
 }
 
 async function onCalcService() {
@@ -234,11 +279,15 @@ async function onGenPower() {
   }
 }
 
-async function onTransition(kind: 'service' | 'power', s: Settle, action: string) {
+async function onTransition(kind: 'service' | 'power', s: Settle, action: string, signFileId: number | null) {
   try {
     const api = kind === 'service' ? settlementsApi.transitionService : settlementsApi.transitionPower
-    const { data } = await api(s.id, { action })
+    const { data } = await api(s.id, { action, sign_file_id: action === 'lock' ? (signFileId ?? s.sign_file_id ?? undefined) : undefined })
     Object.assign(s, data)
+    if (action === 'lock') {
+      if (kind === 'service') serviceSignFileId.value = null
+      else powerSignFileId.value = null
+    }
     toast.success(`操作成功，当前状态：${data.status}`)
     await load()
   } catch (e) {

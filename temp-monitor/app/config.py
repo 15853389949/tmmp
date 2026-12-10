@@ -33,7 +33,6 @@ class Settings(BaseSettings):
     # 初始化账号（首次启动写入，密码可通过环境变量覆盖）
     init_admin_password: str = "admin123"
     init_party_a_password: str = "partyA123"
-    init_party_b_password: str = "partyB123"
 
 
 @lru_cache

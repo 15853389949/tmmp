@@ -88,7 +88,7 @@ def test_delete_point_audit_and_version(ctx):
 def test_delete_point_requires_admin(ctx):
     """非管理员不允许删除测点。"""
     c, _, points = ctx
-    for user, pwd in (("party_a", "partyA123"), ("party_b", "partyB123")):
+    for user, pwd in (("party_a", "partyA123"),):
         h = login(c, user, pwd)
         r = c.delete(f"/api/v1/points/{points[0].id}", headers=h)
         assert r.status_code == 403, (user, r.text)

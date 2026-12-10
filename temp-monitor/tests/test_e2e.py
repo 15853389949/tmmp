@@ -62,7 +62,7 @@ def login(c, username, password):
 def test_full_business_loop(client):
     c = client
     ha = login(c, "admin", "admin123")
-    hb = login(c, "party_b", "partyB123")
+    hb = login(c, "party_a", "partyA123")  # 业务账号（甲方，负责录入与结算发起）
     hpa = login(c, "party_a", "partyA123")
 
     # 1. 生成月度考核任务
@@ -133,8 +133,10 @@ def test_full_business_loop(client):
     assert r.json()["payable_amount"] == "8510.64"
 
     # 7. 权限与状态流转
+    # 未登录不可确认
     assert c.post(f"/api/v1/settlements/service/{sid}/transition",
-                  json={"action": "confirm"}, headers=hb).status_code == 403
+                  json={"action": "confirm"}).status_code == 403
+    # 甲方业务账号可确认（与管理员同权限，同一甲方主体）
     assert c.post(f"/api/v1/settlements/service/{sid}/transition",
                   json={"action": "confirm"}, headers=hpa).json()["status"] == "已确认"
     # 先锁任务、后锁结算单：任务未锁定时结算单锁定被拒

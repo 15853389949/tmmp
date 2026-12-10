@@ -182,14 +182,14 @@ class Attachment(Base, CommonMixin):
 
 
 class User(Base, CommonMixin):
-    """本地账号：管理员/甲方/乙方，仅本地运行使用。"""
+    """本地账号：管理员/甲方，仅本地运行使用。"""
     __tablename__ = "sys_user"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(200))
     real_name: Mapped[str] = mapped_column(String(64))
-    role: Mapped[str] = mapped_column(String(16), index=True, comment="admin/party_a/party_b")
+    role: Mapped[str] = mapped_column(String(16), index=True, comment="admin/party_a")
     status: Mapped[int] = mapped_column(Integer, default=1, comment="1启用 2停用")
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
