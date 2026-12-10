@@ -1,7 +1,7 @@
 """Pydantic 请求/响应模型层。"""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, Field
@@ -35,8 +35,11 @@ class ReadingOut(BaseModel):
 
 
 class TaskCreateIn(BaseModel):
-    month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="YYYY-MM")
-    measure_dates: list[str] = Field(description="3 次测温日期 YYYY-MM-DD（固定 3 次）")
+    month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="结算月份 YYYY-MM（服务期结束月）")
+    measure_dates: list[str] = Field(description="3 次测温日期 YYYY-MM-DD（固定 3 次，须落在服务期内）")
+    season: str = Field(pattern="^(heating|cooling)$", description="供能季，创建时人工指定")
+    service_start: str = Field(description="服务期开始日 YYYY-MM-DD")
+    service_end: str = Field(description="服务期结束日 YYYY-MM-DD")
 
 
 class TaskLockIn(BaseModel):
@@ -53,6 +56,8 @@ class TaskOut(BaseModel):
     id: int
     month: str
     season: str
+    service_start: date | None = None
+    service_end: date | None = None
     measure_dates: object
     qualified_count: int
     total_count: int
@@ -60,6 +65,24 @@ class TaskOut(BaseModel):
     status: str
 
     model_config = {"from_attributes": True}
+
+
+class RoundProgress(BaseModel):
+    measure_seq: int
+    valid_count: int
+    expected_count: int = 16
+    completed: bool
+    missing_points: list[str] = []
+
+
+class TaskProgressOut(BaseModel):
+    task_id: int
+    month: str
+    total_valid: int
+    total_expected: int = 48
+    all_completed: bool
+    can_summarize: bool
+    rounds: list[RoundProgress]
 
 
 # ---------- 平台监测（仅作参考/佐证，不进考核） ----------

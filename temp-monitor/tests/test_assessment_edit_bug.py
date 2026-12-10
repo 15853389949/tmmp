@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -45,7 +45,8 @@ def _record_all(test_db, task_id: int, special: dict[tuple[str, int], str] | Non
 def test_edit_same_season_keeps_pass_rate(test_db, seeded_points):
     """用户报告场景：32/48 达标，同季编辑保存后汇总不应变成 0%。"""
     task = create_month_task(
-        test_db, "2026-11", ["2026-11-05", "2026-11-15", "2026-11-25"]
+        test_db, "2026-11", ["2026-11-05", "2026-11-15", "2026-11-25"],
+        season="heating", service_start=date(2026, 11, 1), service_end=date(2026, 11, 30),
     )
     # 第 3 轮全部 17℃（供热季不达标），其余达标 → 32/48
     bad = {(f"T{i:02d}", 3): "17" for i in range(1, 15)}
@@ -58,7 +59,7 @@ def test_edit_same_season_keeps_pass_rate(test_db, seeded_points):
 
     # 只改测温日期，供能季仍是供热季
     update_month_task(
-        test_db, task, "2026-11", ["2026-11-06", "2026-11-16", "2026-11-26"]
+        test_db, task, "2026-11", ["2026-11-06", "2026-11-16", "2026-11-26"], season="heating"
     )
     test_db.expire_all()
     readings = test_db.scalars(
@@ -77,7 +78,8 @@ def test_edit_same_season_keeps_pass_rate(test_db, seeded_points):
 def test_edit_season_change_resummarize_rejudges(test_db, seeded_points):
     """换季编辑会清空判定；但汇总按新季节重判后可自愈，且双向有效。"""
     task = create_month_task(
-        test_db, "2026-11", ["2026-11-05", "2026-11-15", "2026-11-25"]
+        test_db, "2026-11", ["2026-11-05", "2026-11-15", "2026-11-25"],
+        season="heating", service_start=date(2026, 11, 1), service_end=date(2026, 11, 30),
     )
     # T01 第 1 次 30℃：供热季达标（>=18℃），供冷季不达标（>28℃）
     _record_all(test_db, task.id, {("T01", 1): "30"})
@@ -85,7 +87,7 @@ def test_edit_season_change_resummarize_rejudges(test_db, seeded_points):
 
     # 换到供冷季：所有判定被清空
     update_month_task(
-        test_db, task, "2026-06", ["2026-06-05", "2026-06-15", "2026-06-25"]
+        test_db, task, "2026-06", ["2026-06-05", "2026-06-15", "2026-06-25"], season="cooling"
     )
     test_db.expire_all()
     readings = test_db.scalars(
@@ -109,7 +111,7 @@ def test_edit_season_change_resummarize_rejudges(test_db, seeded_points):
 
     # 改回供热季后再次汇总：同一温度重新达标 → 48/48（反向自愈）
     update_month_task(
-        test_db, task, "2026-11", ["2026-11-05", "2026-11-15", "2026-11-25"]
+        test_db, task, "2026-11", ["2026-11-05", "2026-11-15", "2026-11-25"], season="heating"
     )
     unseal_task(test_db, task)
     result = summarize_assessment(test_db, task.id)

@@ -26,7 +26,20 @@
           </select>
         </div>
         <div class="muted small" v-if="currentTask">
-          测温日期：{{ (currentTask.measure_dates || []).join('、') }} ｜ 达标 {{ currentTask.qualified_count }}/{{ currentTask.total_count }}
+          测温日期：{{ (currentTask.measure_dates || []).join('、') }}
+          <template v-if="currentTask.service_start"> ｜ 服务期：{{ currentTask.service_start }} 至 {{ currentTask.service_end }}</template>
+          ｜ 达标 {{ currentTask.qualified_count }}/{{ currentTask.total_count }}
+        </div>
+      </div>
+      <div v-if="progress && selectedTaskId" class="hint-box mt-6">
+        <div class="small">
+          录入进度：{{ progress.total_valid }}/{{ progress.total_expected }} 条有效记录
+          <span v-for="r in progress.rounds" :key="r.measure_seq" class="ml-6">
+            第{{ r.measure_seq }}次 {{ r.valid_count }}/16{{ r.completed ? ' ✓' : '' }}
+          </span>
+        </div>
+        <div v-if="progress.all_completed" class="small mt-6">
+          本次任务 3 次测温已全部录入完成，请到「月度考核」页执行汇总核算。
         </div>
       </div>
     </div>
@@ -148,7 +161,7 @@ import type { ToolbarAction } from '@/components/action-toolbar'
 import { formatTime } from '@/utils/format'
 
 interface Point { id: number; point_no: string; floor: string }
-interface Task { id: number; month: string; season: string; status: string; measure_dates: string[]; qualified_count: number; total_count: number }
+interface Task { id: number; month: string; season: string; status: string; measure_dates: string[]; service_start?: string | null; service_end?: string | null; qualified_count: number; total_count: number }
 interface Reading { id: number; point_no: string; measure_time: string; measure_seq: number; temp_value: string | null; compliance: string | null; is_qualified: boolean | null; in_business_hour: boolean }
 
 const points = ref<Point[]>([])
@@ -167,6 +180,18 @@ const confirm = useConfirmStore()
 const importResult = ref<{ imported: number; failed: number; errors: string[]; season: string } | null>(null)
 const importFile = ref<File | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
+interface Progress {
+  task_id: number
+  month: string
+  total_valid: number
+  total_expected: number
+  all_completed: boolean
+  can_summarize: boolean
+  rounds: { measure_seq: number; valid_count: number; completed: boolean; missing_points: string[] }[]
+}
+const progress = ref<Progress | null>(null)
+const prevCompleted = ref<boolean[]>([false, false, false])
+const prevAll = ref(false)
 
 const single = reactive({ point_no: '', measure_time: '', measure_seq: 1, temp_value: '', compliance: '' })
 const currentTask = computed(() => tasks.value.find((t) => t.id === selectedTaskId.value))
@@ -233,8 +258,37 @@ async function loadReadings() {
   loading.value = true
   try {
     readings.value = (await readingsApi.list(selectedTaskId.value)).data
+    await refreshProgress()
   } finally {
     loading.value = false
+  }
+}
+
+/** 刷新进度；仅在“从未完成→完成”的跃迁时提示，避免重复弹窗。 */
+async function refreshProgress(notify = false) {
+  if (!selectedTaskId.value) {
+    progress.value = null
+    prevCompleted.value = [false, false, false]
+    prevAll.value = false
+    return
+  }
+  try {
+    const { data } = await assessmentsApi.progress(selectedTaskId.value)
+    if (notify) {
+      data.rounds.forEach((r: Progress['rounds'][number], i: number) => {
+        if (r.completed && !prevCompleted.value[i]) {
+          toast.success(`第 ${r.measure_seq} 次测温录入结束（${r.valid_count}/16）`)
+        }
+      })
+      if (data.all_completed && !prevAll.value) {
+        toast.success('本次任务 3 次测温录入全部结束，请到「月度考核」执行汇总核算')
+      }
+    }
+    progress.value = data
+    prevCompleted.value = data.rounds.map((r: Progress['rounds'][number]) => r.completed)
+    prevAll.value = data.all_completed
+  } catch {
+    progress.value = null
   }
 }
 
@@ -267,6 +321,7 @@ async function onSingle() {
       toast.success('录入成功')
     }
     await loadReadings()
+    await refreshProgress(true)
   } catch (e) {
     toast.error(e instanceof Error ? e.message : (editingId.value ? '保存失败' : '录入失败'))
   } finally {
@@ -343,8 +398,9 @@ async function onImport() {
     const { data } = await readingsApi.import(selectedTaskId.value, importFile.value)
     importResult.value = data
     if (data.failed === 0) toast.success(`导入完成，共 ${data.imported} 条`)
-    else toast.error(`导入存在 ${data.failed} 条失败，请查看明细`)
+    else toast.error(`导入整单拒绝：${data.failed} 条失败，请查看明细`)
     await loadReadings()
+    await refreshProgress(true)
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '导入失败')
   } finally {

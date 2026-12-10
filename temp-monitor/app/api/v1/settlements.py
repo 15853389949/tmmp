@@ -8,7 +8,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import CurrentUser, require_admin, require_any_member, require_party_a, require_party_b
+from app.api.deps import (
+    CurrentUser, require_admin, require_any_member, require_party_a, require_party_b, require_roles,
+)
+from app.core.rules import UserRole
 from app.core.money import to_chinese_amount
 from app.database import get_db
 from app.models import Assessment, PowerSettlement, ServiceSettlement
@@ -61,8 +64,11 @@ def _serialize(s, kind: str) -> dict:
     return data
 
 
+require_settlement_creator = require_roles(UserRole.PARTY_B, UserRole.ADMIN)
+
+
 @router.post("/service", status_code=201, summary="生成服务费结算单")
-def gen_service(payload: ServiceSettleIn, db: Session = Depends(get_db), current: CurrentUser = Depends(require_party_b)):
+def gen_service(payload: ServiceSettleIn, db: Session = Depends(get_db), current: CurrentUser = Depends(require_settlement_creator)):
     try:
         s = create_service_settlement(
             db, month=payload.month,

@@ -71,9 +71,15 @@ class Assessment(Base, CommonMixin):
     __tablename__ = "biz_assessment"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    month: Mapped[str] = mapped_column(CHAR(7), unique=True, index=True, comment="YYYY-MM")
-    season: Mapped[str] = mapped_column(String(16))
-    measure_dates: Mapped[dict] = mapped_column(JSON, comment="3次测温日期")
+    month: Mapped[str] = mapped_column(CHAR(7), unique=True, index=True, comment="服务期结束月 YYYY-MM")
+    season: Mapped[str] = mapped_column(String(16), comment="供热/供冷，创建时人工指定")
+    service_start: Mapped[date | None] = mapped_column(
+        Date, nullable=True, comment="服务期开始日（默认考核月上月15日，可调整）"
+    )
+    service_end: Mapped[date | None] = mapped_column(
+        Date, nullable=True, comment="服务期结束日（默认考核月14日，可调整）"
+    )
+    measure_dates: Mapped[dict] = mapped_column(JSON, comment="3次测温日期（须落在服务期内）")
     qualified_count: Mapped[int] = mapped_column(Integer, default=0)
     total_count: Mapped[int] = mapped_column(Integer, default=48)
     pass_rate: Mapped[Decimal] = mapped_column(Numeric(8, 6), default=0)

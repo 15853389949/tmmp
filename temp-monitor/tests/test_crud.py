@@ -63,7 +63,8 @@ def test_task_update_removed_and_delete_tightened(client):
 
     r = c.post(
         "/api/v1/assessments/tasks",
-        json={"month": "2026-11", "measure_dates": ["2026-11-05", "2026-11-15", "2026-11-25"]},
+        json={"month": "2026-11", "measure_dates": ["2026-11-05", "2026-11-15", "2026-11-25"],
+              "season": "heating", "service_start": "2026-11-01", "service_end": "2026-11-30"},
         headers=admin,
     )
     assert r.status_code == 201
@@ -94,7 +95,8 @@ def test_task_update_removed_and_delete_tightened(client):
     # 空任务（另一月份）可撤销
     r2 = c.post(
         "/api/v1/assessments/tasks",
-        json={"month": "2026-12", "measure_dates": ["2026-12-05", "2026-12-15", "2026-12-25"]},
+        json={"month": "2026-12", "measure_dates": ["2026-12-05", "2026-12-15", "2026-12-25"],
+              "season": "heating", "service_start": "2026-12-01", "service_end": "2026-12-31"},
         headers=admin,
     )
     assert r2.status_code == 201

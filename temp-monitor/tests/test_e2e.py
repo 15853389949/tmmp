@@ -69,6 +69,9 @@ def test_full_business_loop(client):
     r = c.post("/api/v1/assessments/tasks", json={
         "month": "2026-11",
         "measure_dates": ["2026-11-05", "2026-11-15", "2026-11-25"],
+        "season": "heating",
+        "service_start": "2026-11-01",
+        "service_end": "2026-11-30",
     }, headers=ha)
     assert r.status_code == 201
     tid = r.json()["id"]

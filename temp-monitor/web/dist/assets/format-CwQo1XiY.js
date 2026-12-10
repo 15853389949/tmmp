@@ -1,1 +1,0 @@
-function e(n){const r=Number(n);return r>=95?"ok":r>=85?"warn":"bad"}function t(n){return n==="已锁定"||n==="已汇总"?"ok":n==="已确认"||n==="进行中"||n==="待签字"?"info":"warn"}function o(n){return n?n.replace("T"," ").slice(0,19):""}function a(){const n=new Date;return`${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,"0")}`}export{a as c,o as f,e as r,t as s};

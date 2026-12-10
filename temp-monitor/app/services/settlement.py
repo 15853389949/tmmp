@@ -41,6 +41,10 @@ def create_service_settlement(
         raise ValueError(f"{month} 考核任务不存在")
     if task.status == "进行中":
         raise ValueError("考核任务尚未完成汇总，不能生成结算单")
+    if task.service_end is not None and task.month != task.service_end.strftime("%Y-%m"):
+        raise ValueError("任务月份与服务期结束月不一致，请先核对考核任务档案")
+    if month != task.month:
+        raise ValueError(f"结算月份应为服务期结束月 {task.month}")
 
     deduct_rate = match_deduct_rate(task.pass_rate)
     deduct_amount, payable = calc_service_fee(deduct_rate, other_deduct_amount)

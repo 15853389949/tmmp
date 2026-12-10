@@ -13,7 +13,7 @@
         <polyline v-if="points.length" :points="linePoints" class="line" />
         <g v-for="(p, i) in points" :key="i">
           <circle :cx="p.x" :cy="p.y" r="4.5" class="dot" :class="p.cls">
-            <title>{{ p.month }}：达标率 {{ p.rate }}%</title>
+            <title>{{ p.month }}：达标率 {{ p.rate.toFixed(2) }}%</title>
           </circle>
           <text :x="p.x" :y="H - 8" class="axis" text-anchor="middle">{{ p.label }}</text>
         </g>
@@ -47,6 +47,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { percentNumber } from '@/utils/format'
 
 interface MonthItem {
   month: string
@@ -76,7 +77,7 @@ function xAt(i: number) {
 
 const points = computed(() =>
   props.months.map((m, i) => {
-    const rate = Number(m.pass_rate) || 0
+    const rate = percentNumber(m.pass_rate)
     return {
       x: xAt(i),
       y: rateY(Math.max(rateMin, Math.min(rateMax, rate))),

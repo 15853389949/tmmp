@@ -28,13 +28,13 @@
       </div>
       <div v-if="calcError" class="msg-error">{{ calcError }}</div>
       <div v-if="calcResult" class="hint-box mt-14">
-        <div v-for="(v, k) in calcResult" :key="k"><b>{{ calcLabels[k] || k }}：</b>{{ v }}</div>
+        <div v-for="(v, k) in calcResult" :key="k"><b>{{ calcLabels[k] || k }}：</b>{{ k === 'pass_rate' ? formatPercent(String(v)) : v }}</div>
       </div>
     </div>
 
     <div class="card card-pad ledger">
       <h3 class="card-title">服务费结算单</h3>
-      <div v-if="auth.isPartyB">
+      <div v-if="auth.isPartyB || auth.isAdmin">
         <div class="inline-form">
           <div class="form-field"><label>结算月份</label><input v-model="serviceForm.month" type="month" /></div>
           <div class="form-field"><label>其他扣减（元）</label><input v-model="serviceForm.other_deduct_amount" placeholder="0" /></div>
@@ -60,7 +60,7 @@
               @keydown.space.prevent="selectedServiceId = s.id"
             >
               <td><b>{{ s.month }}</b></td>
-              <td class="num">{{ s.pass_rate }}%</td>
+              <td class="num">{{ formatPercent(String(s.pass_rate)) }}</td>
               <td class="num">{{ s.deduct_rate }}</td>
               <td class="num money">{{ s.payable_amount }}</td>
               <td><span class="tag" :class="statusTag(s.status)">{{ s.status }}</span></td>
@@ -70,7 +70,8 @@
         </table>
         <div v-if="!serviceList.length" class="empty">
           暂无服务费结算单<br />
-          <span class="muted small">在上方填写结算月份后点击「生成结算单」</span>
+          <span v-if="auth.isPartyB || auth.isAdmin" class="muted small">在上方选择结算月份后点击「生成结算单」</span>
+          <span v-else class="muted small">仅乙方或管理员可生成服务费结算单，甲方负责确认与锁定</span>
         </div>
       </div>
     </div>
@@ -127,7 +128,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
 import ActionToolbar from '@/components/ActionToolbar.vue'
 import type { ToolbarAction } from '@/components/action-toolbar'
-import { statusTag, currentMonth } from '@/utils/format'
+import { statusTag, currentMonth, formatPercent } from '@/utils/format'
 
 interface Settle { id: number; month: string; status: string; payable_amount: string; sign_file_id: number | null; [k: string]: unknown }
 const auth = useAuthStore()

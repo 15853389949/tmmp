@@ -70,7 +70,7 @@
           <tbody>
             <tr v-for="m in stats.months" :key="m.month">
               <td>{{ m.month }}</td>
-              <td><span class="tag" :class="rateTag(m.pass_rate)">{{ m.pass_rate }}%</span></td>
+              <td><span class="tag" :class="rateTag(m.pass_rate)">{{ formatPercent(m.pass_rate) }}</span></td>
               <td class="num">{{ m.qualified }}</td>
               <td class="num">{{ m.deduct_amount ?? '—' }}</td>
               <td class="num money">{{ m.payable_amount ?? '—' }}</td>
@@ -89,7 +89,7 @@ import TrendCharts from '@/components/TrendCharts.vue'
 import ConditionBar from '@/components/ConditionBar.vue'
 import { reportsApi, pointsApi, settlementsApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
-import { rateTag } from '@/utils/format'
+import { rateTag, formatPercent } from '@/utils/format'
 
 const auth = useAuthStore()
 // 供冷季 4–10 月，其余供热季

@@ -19,7 +19,7 @@
               <td><b>{{ a.month }}</b></td>
               <td>{{ a.season === 'heating' ? '供热季' : '供冷季' }}</td>
               <td class="num">{{ a.qualified_count }}/{{ a.total_count }}</td>
-              <td class="num"><span class="tag" :class="rateTag(a.pass_rate)">{{ a.pass_rate }}%</span></td>
+              <td class="num"><span class="tag" :class="rateTag(a.pass_rate)">{{ formatPercent(a.pass_rate) }}</span></td>
               <td><span class="tag info">{{ a.status }}</span></td>
               <td class="small">{{ (a.measure_dates || []).join('、') }}</td>
             </tr>
@@ -39,7 +39,7 @@
               <thead><tr><th scope="col">月份</th><th scope="col" class="num">达标率</th><th scope="col" class="num">扣费率</th><th scope="col" class="num">应付</th><th scope="col">状态</th></tr></thead>
               <tbody>
                 <tr v-for="s in settlements?.service || []" :key="s.month">
-                  <td>{{ s.month }}</td><td class="num">{{ s.pass_rate }}%</td>
+                  <td>{{ s.month }}</td><td class="num">{{ formatPercent(s.pass_rate) }}</td>
                   <td class="num">{{ s.deduct_rate }}</td><td class="num money">{{ s.payable_amount }}</td>
                   <td><span class="tag" :class="s.status === '已锁定' ? 'ok' : 'warn'">{{ s.status }}</span></td>
                 </tr>
@@ -110,7 +110,7 @@ import { onMounted, ref } from 'vue'
 import { reportsApi } from '@/api'
 import SkeletonTable from '@/components/SkeletonTable.vue'
 import { useAuthStore } from '@/stores/auth'
-import { rateTag, formatTime } from '@/utils/format'
+import { rateTag, formatTime, formatPercent } from '@/utils/format'
 
 interface AssessmentRow {
   month: string; season: string; qualified_count: number; total_count: number

@@ -1,19 +1,19 @@
 """考核服务层单元测试：任务生成、测温判定、汇总、双轨比对。"""
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
 
 from app.core.calculator import judge_qualified, in_business_hours
 from app.core.rules import PointType, Season
-from app.services.assessment import _season_for_month, record_reading, summarize_assessment
+from app.services.assessment import (
+    create_month_task, derive_service_period, record_reading, summarize_assessment,
+)
 
 
-def test_season_mapping():
-    assert _season_for_month("2026-04") == "cooling"
-    assert _season_for_month("2026-10") == "cooling"
-    assert _season_for_month("2026-11") == "heating"
-    assert _season_for_month("2027-03") == "heating"
+def test_service_period_default():
+    assert derive_service_period("2026-12") == (__import__("datetime").date(2026, 11, 15), __import__("datetime").date(2026, 12, 14))
+    assert derive_service_period("2026-01") == (__import__("datetime").date(2025, 12, 15), __import__("datetime").date(2026, 1, 14))
 
 
 def test_business_hours_and_judgement():
@@ -28,8 +28,9 @@ def test_business_hours_and_judgement():
 
 
 def test_record_and_summarize(test_db, seeded_points):
-    task = __import__("app.services.assessment", fromlist=["create_month_task"]).create_month_task(
-        test_db, "2026-11", ["2026-11-05", "2026-11-15", "2026-11-25"]
+    task = create_month_task(
+        test_db, "2026-11", ["2026-11-05", "2026-11-15", "2026-11-25"], season="heating",
+        service_start=date(2026, 11, 1), service_end=date(2026, 11, 30),
     )
     from app.models import AssessmentItem
 

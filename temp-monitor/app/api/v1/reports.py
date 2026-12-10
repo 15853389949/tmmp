@@ -31,6 +31,8 @@ def history_assessments(db: Session = Depends(get_db), _: CurrentUser = Depends(
     return [
         {
             "month": r.month, "season": r.season,
+            "service_start": r.service_start.isoformat() if r.service_start else None,
+            "service_end": r.service_end.isoformat() if r.service_end else None,
             "qualified_count": r.qualified_count, "total_count": r.total_count,
             "pass_rate": str(r.pass_rate), "status": r.status,
             "measure_dates": r.measure_dates,
@@ -130,7 +132,7 @@ def export_assessments_csv(db: Session = Depends(get_db), _: CurrentUser = Depen
     for r in rows:
         writer.writerow([
             r.month, r.season, r.qualified_count, r.total_count,
-            str(r.pass_rate), r.status, "/".join(r.measure_dates),
+            f"{float(r.pass_rate) * 100:.2f}%", r.status, "/".join(r.measure_dates),
         ])
     buf.seek(0)
     return StreamingResponse(

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from .config import get_settings
@@ -32,11 +32,35 @@ def get_db() -> Generator:
         db.close()
 
 
+def _ensure_columns() -> None:
+    """幂等补齐 SQLite 旧库缺失的可空列（create_all 不会 ALTER 已存在的表）。
+
+    仅处理本轮新增的 service_start/service_end；对已有列无副作用。
+    判重唯一约束因需处理历史重复数据，不在自动迁移内，改由服务层校验。
+    """
+    if not settings.database_url.startswith("sqlite"):
+        return
+    inspector = inspect(engine)
+    table = "biz_assessment"
+    if table not in inspector.get_table_names():
+        return
+    existing = {c["name"] for c in inspector.get_columns(table)}
+    additions = [
+        ("service_start", "DATE"),
+        ("service_end", "DATE"),
+    ]
+    with engine.begin() as conn:
+        for name, coltype in additions:
+            if name not in existing:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {coltype}"))
+
+
 def init_db() -> None:
-    """建表并初始化默认账号/配置（幂等）。"""
+    """建表、幂等补列并初始化默认账号/配置。"""
     from .models import Base  # 延迟导入确保模型全部注册
     from .services.bootstrap import ensure_defaults
 
     Base.metadata.create_all(bind=engine)
+    _ensure_columns()
     with SessionLocal() as session:
         ensure_defaults(session)

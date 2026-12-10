@@ -12,26 +12,45 @@
     <div class="card card-pad" v-if="showCreate">
       <h3 class="card-title">生成月度考核任务</h3>
       <div v-if="createError" class="msg-error">{{ createError }}</div>
-      <form class="inline-form" @submit.prevent="onCreate">
-        <div class="form-field">
-          <label>考核月份</label>
-          <input v-model="createForm.month" type="month" required />
+      <form @submit.prevent="onCreate">
+        <div class="inline-form">
+          <div class="form-field">
+            <label>考核月份（服务期结束月）</label>
+            <input v-model="createForm.month" type="month" required @change="onMonthChange" />
+          </div>
+          <div class="form-field">
+            <label>服务期开始</label>
+            <input v-model="createForm.service_start" type="date" required />
+          </div>
+          <div class="form-field">
+            <label>服务期结束</label>
+            <input v-model="createForm.service_end" type="date" required />
+          </div>
+          <div class="form-field">
+            <label>供能季（人工指定）</label>
+            <select v-model="createForm.season" required>
+              <option value="heating">供热季</option>
+              <option value="cooling">供冷季</option>
+            </select>
+          </div>
         </div>
-        <div class="form-field">
-          <label>第 1 次测温日期</label>
-          <input v-model="createForm.dates[0]" type="date" required />
+        <div class="inline-form mt-6">
+          <div class="form-field">
+            <label>第 1 次测温日期</label>
+            <input v-model="createForm.dates[0]" type="date" required />
+          </div>
+          <div class="form-field">
+            <label>第 2 次测温日期</label>
+            <input v-model="createForm.dates[1]" type="date" required />
+          </div>
+          <div class="form-field">
+            <label>第 3 次测温日期</label>
+            <input v-model="createForm.dates[2]" type="date" required />
+          </div>
+          <button class="btn primary" type="submit" :disabled="creating">生成</button>
         </div>
-        <div class="form-field">
-          <label>第 2 次测温日期</label>
-          <input v-model="createForm.dates[1]" type="date" required />
-        </div>
-        <div class="form-field">
-          <label>第 3 次测温日期</label>
-          <input v-model="createForm.dates[2]" type="date" required />
-        </div>
-        <button class="btn primary" type="submit" :disabled="creating">生成</button>
       </form>
-      <p class="muted small">固定生成 16 测点 × 3 次 = 48 条明细；供冷季 4–10 月，供热季其余月份。</p>
+      <p class="muted small">服务期默认上月 15 日至本月 14 日，可人工调整；三次测温日期必须落在服务期内。任务月份随服务期结束月自动确定，固定 16 测点 × 3 次 = 48 条明细。</p>
     </div>
 
     <div class="card card-pad" v-if="unsealingTask">
@@ -73,7 +92,7 @@
               <td><b>{{ t.month }}</b></td>
               <td>{{ t.season === 'heating' ? '供热季' : '供冷季' }}</td>
               <td class="num">{{ t.qualified_count }} / {{ t.total_count }}</td>
-              <td class="num"><span class="tag" :class="rateTag(t.pass_rate)">{{ t.pass_rate }}%</span></td>
+              <td class="num"><span class="tag" :class="rateTag(t.pass_rate)">{{ formatPercent(t.pass_rate) }}</span></td>
               <td>
                 <span class="tag" :class="statusTag(t.status)">{{ t.status }}</span>
                 <span v-if="isUnsealed(t)" class="tag warn ml-6">已解封</span>
@@ -122,7 +141,7 @@ import ActionToolbar from '@/components/ActionToolbar.vue'
 import ConditionBar from '@/components/ConditionBar.vue'
 import SkeletonTable from '@/components/SkeletonTable.vue'
 import type { ToolbarAction } from '@/components/action-toolbar'
-import { rateTag, statusTag, currentMonth } from '@/utils/format'
+import { rateTag, statusTag, currentMonth, formatPercent } from '@/utils/format'
 
 interface Task { id: number; month: string; season: string; qualified_count: number; total_count: number; pass_rate: string; status: string; measure_dates: string[] }
 interface Item { point_no: string; floor: string; location: string; measure_seq: number; is_qualified: boolean | null; judge_basis: string | null }
@@ -132,6 +151,7 @@ const tasks = ref<Task[]>([])
 const items = ref<Item[]>([])
 const monitorReadings = ref<{ point_no: string; collect_time: string; temp_value: string | null }[]>([])
 const detailTask = ref<Task | null>(null)
+const progressByTask = ref<Record<number, boolean>>({})
 const loading = ref(true)
 const creating = ref(false)
 const showCreate = ref(false)
@@ -166,10 +186,11 @@ const toolbarActions = computed<ToolbarAction[]>(() => {
   const pendingSign = t?.status === '待签字'
 
   if (canConfirm.value && inProgress) {
+    const ready = t ? progressByTask.value[t.id] === true : false
     actions.push({
       key: 'summarize',
-      label: summarizingId.value !== null ? '核算中…' : '汇总核算',
-      disabled: summarizingId.value !== null,
+      label: summarizingId.value !== null ? '核算中…' : (ready ? '汇总核算' : '汇总核算（未录全）'),
+      disabled: summarizingId.value !== null || !ready,
     })
   }
   if (canConfirm.value && pendingSign) {
@@ -210,8 +231,26 @@ function onToolbarAction(key: string) {
 
 const createForm = reactive({
   month: currentMonth(),
+  season: 'heating' as 'heating' | 'cooling',
+  service_start: '',
+  service_end: '',
   dates: ['', '', ''] as string[],
 })
+
+/** 按考核月份派生默认服务期：上月 15 日至本月 14 日；改动月份时自动回填。 */
+function onMonthChange() {
+  const [y, m] = createForm.month.split('-').map(Number)
+  if (!y || !m) return
+  const sy = m === 1 ? y - 1 : y
+  const sm = m === 1 ? 12 : m - 1
+  const pad = (n: number) => String(n).padStart(2, '0')
+  createForm.service_start = `${sy}-${pad(sm)}-15`
+  createForm.service_end = `${y}-${pad(m)}-14`
+  createForm.dates = createForm.dates.map((d) =>
+    d >= createForm.service_start && d <= createForm.service_end ? d : ''
+  )
+}
+onMonthChange()
 
 /** 考核明细的平台参考温度：按测点 + 该次序测温日期匹配（仅展示，不参与判定）。 */
 function itemRefTemp(it: Item): string {
@@ -236,6 +275,7 @@ async function load() {
     ])
     tasks.value = t.data
     monitorReadings.value = m.data
+    await loadProgress()
     if (selectedId.value && !tasks.value.some((t) => t.id === selectedId.value)) {
       selectedId.value = null
       detailTask.value = null
@@ -247,11 +287,29 @@ async function load() {
   }
 }
 
+async function loadProgress() {
+  const result: Record<number, boolean> = {}
+  await Promise.all(tasks.value.filter((t) => t.status === '进行中').map(async (t) => {
+    try {
+      result[t.id] = (await assessmentsApi.progress(t.id)).data.all_completed
+    } catch {
+      result[t.id] = false
+    }
+  }))
+  progressByTask.value = result
+}
+
 async function onCreate() {
   createError.value = ''
   creating.value = true
   try {
-    await assessmentsApi.createTask({ month: createForm.month, measure_dates: createForm.dates })
+    await assessmentsApi.createTask({
+      month: createForm.month,
+      measure_dates: createForm.dates,
+      season: createForm.season,
+      service_start: createForm.service_start,
+      service_end: createForm.service_end,
+    })
     showCreate.value = false
     selectedId.value = null
     await load()
@@ -362,7 +420,8 @@ async function onSummarize(t: Task) {
     Object.assign(t, data)
     detailTask.value = t
     items.value = (await assessmentsApi.items(t.id)).data
-    toast.success(`汇总完成：达标 ${data.qualified_count}/${data.total_count}，达标率 ${data.pass_rate}%`)
+    toast.success(`汇总完成：达标 ${data.qualified_count}/${data.total_count}，达标率 ${formatPercent(data.pass_rate)}`)
+    await loadProgress()
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '汇总失败')
   } finally {

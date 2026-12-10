@@ -43,11 +43,12 @@ export const readingsApi = {
 
 export const assessmentsApi = {
   listTasks: () => http.get('/assessments/tasks'),
-  createTask: (payload: { month: string; measure_dates: string[] }) =>
+  createTask: (payload: { month: string; measure_dates: string[]; season: string; service_start: string; service_end: string }) =>
     http.post('/assessments/tasks', payload),
   removeTask: (id: number) => http.delete(`/assessments/tasks/${id}`),
   getTask: (id: number) => http.get(`/assessments/tasks/${id}`),
   items: (id: number) => http.get(`/assessments/tasks/${id}/items`),
+  progress: (id: number) => http.get(`/assessments/tasks/${id}/progress`),
   summarize: (id: number) => http.post(`/assessments/tasks/${id}/summarize`),
   lock: (id: number, signFileId?: number | null) =>
     http.post(`/assessments/tasks/${id}/lock`, { sign_file_id: signFileId ?? null }),

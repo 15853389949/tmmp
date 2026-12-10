@@ -19,7 +19,12 @@ from app.api.deps import CurrentUser, require_admin, require_any_member
 from app.database import get_db
 from app.models import Assessment, Point, Reading
 from app.schemas import BatchReadingIn, ReadingIn, ReadingOut
-from app.services.assessment import record_reading, update_reading
+from app.services.assessment import (
+    insert_validated_rows,
+    record_reading,
+    update_reading,
+    validate_reading_rows,
+)
 from app.services.audit import log_action
 from app.services.importer import coerce_time, parse_rows
 
@@ -49,6 +54,15 @@ def _assert_editable(db: Session, reading: Reading) -> None:
 
 @router.post("", response_model=ReadingOut, status_code=201, summary="录入单条测温")
 def create_reading(payload: ReadingIn, db: Session = Depends(get_db), _: CurrentUser = Depends(require_any_member)):
+    if payload.assess_id is not None:
+        task = db.get(Assessment, payload.assess_id)
+        if task is None or task.is_deleted:
+            raise HTTPException(status_code=404, detail="考核任务不存在")
+        if task.status != "进行中":
+            raise HTTPException(
+                status_code=409,
+                detail=f"任务已处于「{task.status}」，测温已冻结；须先到月度考核解封",
+            )
     try:
         season = _season_of(db, payload.assess_id, payload.measure_time)
         return record_reading(
@@ -65,29 +79,27 @@ def create_reading(payload: ReadingIn, db: Session = Depends(get_db), _: Current
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@router.post("/batch", response_model=list[ReadingOut], status_code=201, summary="批量录入（一次测温16测点）")
+@router.post("/batch", status_code=201, summary="批量录入（一次测温16测点）")
 def batch_create(payload: BatchReadingIn, db: Session = Depends(get_db), _: CurrentUser = Depends(require_any_member)):
     task = db.get(Assessment, payload.assess_id)
-    if task is None:
+    if task is None or task.is_deleted:
         raise HTTPException(status_code=404, detail="考核任务不存在")
-    results = []
     try:
+        rows = []
         for item in payload.readings:
-            results.append(
-                record_reading(
-                    db,
-                    point_no=item.point_no,
-                    measure_time=item.measure_time,
-                    measure_seq=item.measure_seq,
-                    season=task.season,
-                    temp_value=Decimal(item.temp_value) if item.temp_value else None,
-                    compliance=item.compliance,
-                    assess_id=payload.assess_id,
-                )
-            )
+            rows.append({
+                "point_no": item.point_no,
+                "measure_time": item.measure_time,
+                "measure_seq": item.measure_seq,
+                "temp_value": Decimal(item.temp_value) if item.temp_value else None,
+                "compliance": item.compliance,
+            })
+        prepared = validate_reading_rows(db, assess_id=payload.assess_id, season=task.season, rows=rows)
+        count = insert_validated_rows(db, assess_id=payload.assess_id, season=task.season, prepared=prepared)
     except (ValueError, InvalidOperation) as e:
+        db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
-    return results
+    return {"imported": count, "failed": 0, "errors": [], "season": task.season}
 
 
 @router.get("", response_model=list[ReadingOut], summary="测温记录列表")
@@ -167,8 +179,13 @@ async def import_readings(
 ):
     """导入列：测点编号/测温时间/测温次序/温度/符合性（中英文表头均可）。"""
     task = db.get(Assessment, assess_id)
-    if task is None:
+    if task is None or task.is_deleted:
         raise HTTPException(status_code=404, detail="考核任务不存在")
+    if task.status != "进行中":
+        raise HTTPException(
+            status_code=409,
+            detail=f"任务已处于「{task.status}」，测温已冻结；须先到月度考核解封",
+        )
 
     content = await file.read()
     try:
@@ -178,27 +195,33 @@ async def import_readings(
     if parse_errors:
         raise HTTPException(status_code=400, detail="; ".join(parse_errors))
 
-    imported, errors = 0, []
+    # 整单预校验：发现任一行重复或无效值，整份文件不入库
+    normalized = []
+    errors = []
     for idx, row in enumerate(rows, start=2):
         try:
-            record_reading(
-                db,
-                point_no=str(row["point_no"]).strip(),
-                measure_time=datetime.fromisoformat(coerce_time(row["measure_time"])),
-                measure_seq=int(row["measure_seq"]),
-                season=task.season,
-                temp_value=Decimal(str(row["temp_value"]).strip()) if row.get("temp_value") not in (None, "") else None,
-                compliance=str(row["compliance"]).strip() if row.get("compliance") not in (None, "") else None,
-                assess_id=assess_id,
-            )
-            imported += 1
+            normalized.append({
+                "point_no": str(row["point_no"]).strip(),
+                "measure_time": datetime.fromisoformat(coerce_time(row["measure_time"])),
+                "measure_seq": int(row["measure_seq"]),
+                "temp_value": Decimal(str(row["temp_value"]).strip()) if row.get("temp_value") not in (None, "") else None,
+                "compliance": str(row["compliance"]).strip() if row.get("compliance") not in (None, "") else None,
+            })
         except (ValueError, InvalidOperation, KeyError) as e:
             errors.append(f"第{idx}行: {e}")
+    if errors:
+        raise HTTPException(status_code=400, detail="导入整单拒绝：" + "; ".join(errors[:20]))
+    try:
+        prepared = validate_reading_rows(db, assess_id=assess_id, season=task.season, rows=normalized)
+        imported = insert_validated_rows(db, assess_id=assess_id, season=task.season, prepared=prepared)
+    except (ValueError, InvalidOperation) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=f"导入整单拒绝：{e}")
 
     return {
         "imported": imported,
-        "failed": len(errors),
-        "errors": errors[:50],
+        "failed": 0,
+        "errors": [],
         "season": task.season,
     }
 

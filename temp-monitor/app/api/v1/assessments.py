@@ -1,6 +1,8 @@
 """月度考核任务 API：任务生成/编辑/删除、明细、汇总（数据全部人工录入/导入）。"""
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -9,12 +11,13 @@ from app.api.deps import CurrentUser, require_admin, require_roles
 from app.core.rules import UserRole
 from app.database import get_db
 from app.models import Assessment, PowerSettlement, ServiceSettlement
-from app.schemas import TaskCreateIn, TaskLockIn, TaskOut, TaskUnsealIn
+from app.schemas import TaskCreateIn, TaskLockIn, TaskOut, TaskProgressOut, TaskUnsealIn
 from app.services.assessment import (
     create_month_task,
     delete_month_task,
     lock_task,
     summarize_assessment,
+    task_progress,
     unseal_task,
 )
 from app.services.audit import log_action
@@ -33,11 +36,30 @@ def _active_task(db: Session, task_id: int) -> Assessment:
 
 
 @router.post("/tasks", response_model=TaskOut, status_code=201, summary="生成月度考核任务（48条明细）")
-def create_task(payload: TaskCreateIn, db: Session = Depends(get_db), _: CurrentUser = Depends(require_admin)):
+def create_task(payload: TaskCreateIn, db: Session = Depends(get_db), current: CurrentUser = Depends(require_admin)):
     try:
-        return create_month_task(db, payload.month, payload.measure_dates)
+        task = create_month_task(
+            db,
+            payload.month,
+            payload.measure_dates,
+            payload.season,
+            date.fromisoformat(payload.service_start),
+            date.fromisoformat(payload.service_end),
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    log_action(
+        db, operator=current.username, object_type="assessment", object_id=task.id,
+        action="生成考核任务", commit=False,
+        detail={
+            "month": task.month, "season": task.season,
+            "service_start": task.service_start.isoformat(),
+            "service_end": task.service_end.isoformat(),
+            "measure_dates": task.measure_dates,
+        },
+    )
+    db.commit()
+    return task
 
 
 @router.get("/tasks", response_model=list[TaskOut], summary="考核任务列表")
@@ -101,6 +123,15 @@ def list_items(task_id: int, db: Session = Depends(get_db)):
         }
         for item, no, floor, loc in rows
     ]
+
+
+@router.get("/tasks/{task_id}/progress", response_model=TaskProgressOut, summary="三轮测温录入进度")
+def get_progress(task_id: int, db: Session = Depends(get_db)):
+    _active_task(db, task_id)
+    try:
+        return task_progress(db, task_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.post("/tasks/{task_id}/summarize", response_model=TaskOut, summary="按人工测温重算达标率")
