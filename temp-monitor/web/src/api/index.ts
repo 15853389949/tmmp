@@ -88,6 +88,10 @@ export const settlementsApi = {
   transitionPower: (id: number, payload: { action: string; sign_file_id?: number }) =>
     http.post(`/settlements/power/${id}/transition`, payload),
   serviceSummary: (id: number) => http.get(`/settlements/service/${id}/summary`),
+  exportServiceExcel: (id: number) =>
+    http.get<Blob>(`/settlements/service/${id}/export/xlsx`, { responseType: 'blob' }),
+  exportPowerExcel: (id: number) =>
+    http.get<Blob>(`/settlements/power/${id}/export/xlsx`, { responseType: 'blob' }),
 }
 
 export const reportsApi = {

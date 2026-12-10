@@ -56,7 +56,7 @@
       </div>
       <div class="table-wrap">
         <table class="tbl">
-          <thead><tr><th scope="col">月份</th><th scope="col" class="num">达标率</th><th scope="col" class="num">扣费率</th><th scope="col" class="num">应付金额</th><th scope="col">状态</th><th scope="col">签字件</th></tr></thead>
+          <thead><tr><th scope="col">月份</th><th scope="col" class="num">达标率</th><th scope="col" class="num">扣费率</th><th scope="col" class="num">应付金额</th><th scope="col">状态</th><th scope="col">签字件</th><th scope="col">操作</th></tr></thead>
           <tbody>
             <tr
               v-for="s in serviceList"
@@ -76,6 +76,7 @@
               <td class="num money">{{ s.payable_amount }}</td>
               <td><span class="tag" :class="statusTag(s.status)">{{ s.status }}</span></td>
               <td class="small">{{ s.sign_file_id ? '已归档 #' + s.sign_file_id : '未归档' }}</td>
+              <td><button class="btn small-btn" @click.stop="openDetail('service', s)">查看</button></td>
             </tr>
           </tbody>
         </table>
@@ -114,7 +115,7 @@
       </div>
       <div class="table-wrap">
         <table class="tbl">
-          <thead><tr><th scope="col">月份</th><th scope="col" class="num">用电量</th><th scope="col" class="num">乙方电价</th><th scope="col" class="num">应付金额</th><th scope="col">账单号</th><th scope="col">状态</th></tr></thead>
+          <thead><tr><th scope="col">月份</th><th scope="col" class="num">用电量</th><th scope="col" class="num">乙方电价</th><th scope="col" class="num">应付金额</th><th scope="col">账单号</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
           <tbody>
             <tr
               v-for="p in powerList"
@@ -134,12 +135,14 @@
               <td class="num money">{{ p.payable_amount }}</td>
               <td>{{ p.bill_no }}</td>
               <td><span class="tag" :class="statusTag(p.status)">{{ p.status }}</span></td>
+              <td><button class="btn small-btn" @click.stop="openDetail('power', p)">查看</button></td>
             </tr>
           </tbody>
         </table>
         <div v-if="!powerList.length" class="empty">暂无电费结算单</div>
       </div>
     </div>
+    <SettlementDetailDialog :kind="detailKind" :data="detailData" @close="closeDetail" />
   </div>
 </template>
 
@@ -150,10 +153,12 @@ import { attachmentsApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
 import ActionToolbar from '@/components/ActionToolbar.vue'
+import SettlementDetailDialog from '@/components/SettlementDetailDialog.vue'
+import type { SettlementDetailData } from '@/components/SettlementDetailDialog.vue'
 import type { ToolbarAction } from '@/components/action-toolbar'
 import { statusTag, currentMonth, formatPercent } from '@/utils/format'
 
-interface Settle { id: number; month: string; status: string; payable_amount: string; sign_file_id: number | null; [k: string]: unknown }
+interface Settle extends SettlementDetailData { payable_amount: string; sign_file_id: number | null; [k: string]: unknown }
 const auth = useAuthStore()
 
 const calcTab = ref<'service' | 'power'>('service')
@@ -181,6 +186,16 @@ const selectedService = computed(() => serviceList.value.find((s) => s.id === se
 const selectedPower = computed(() => powerList.value.find((p) => p.id === selectedPowerId.value) ?? null)
 const serviceSignFileId = ref<number | null>(null)
 const powerSignFileId = ref<number | null>(null)
+const detailKind = ref<'service' | 'power'>('service')
+const detailData = ref<SettlementDetailData | null>(null)
+
+function openDetail(kind: 'service' | 'power', data: Settle) {
+  detailKind.value = kind
+  detailData.value = data
+}
+function closeDetail() {
+  detailData.value = null
+}
 
 async function uploadSignFile(e: Event, bizType: string, bizId: number | null, target: { value: number | null }) {
   const input = e.target as HTMLInputElement
@@ -302,4 +317,5 @@ onMounted(load)
 .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); }
 .tab { padding: 8px 16px; border: 0; background: none; cursor: pointer; color: var(--ink-2); font-weight: 600; border-bottom: 2px solid transparent; }
 .tab.active { color: var(--primary); border-bottom-color: var(--primary); }
+.small-btn { padding: 4px 10px; min-height: 28px; font-size: var(--fs-xs); }
 </style>

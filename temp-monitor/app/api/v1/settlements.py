@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -21,6 +22,7 @@ from app.services.settlement import (
     create_service_settlement,
     settlement_summary,
 )
+from app.services.settlement_export import XLSX_MEDIA_TYPE, build_settlement_xlsx
 
 router = APIRouter()
 
@@ -40,15 +42,21 @@ class PowerSettleIn(BaseModel):
     multiplier: str = "1"
 
 
-def _serialize(s, kind: str) -> dict:
+def _serialize(db: Session, s, kind: str) -> dict:
     data = {
         "id": s.id, "month": s.month, "status": s.status,
         "payable_amount": str(s.payable_amount),
         "payable_chinese": to_chinese_amount(s.payable_amount),
         "sign_file_id": s.sign_file_id,
+        "created_by": s.created_by,
+        "created_at": s.created_at.isoformat(sep=" ") if s.created_at else None,
+        "updated_by": s.updated_by,
+        "updated_at": s.updated_at.isoformat(sep=" ") if s.updated_at else None,
     }
     if kind == "service":
         data.update({
+            "assess_id": s.assess_id,
+            "invoice_file_id": s.invoice_file_id,
             "pass_rate": str(s.pass_rate), "deduct_rate": str(s.deduct_rate),
             "base_amount": str(s.base_amount), "deduct_amount": str(s.deduct_amount),
             "other_deduct_amount": str(s.other_deduct_amount),
@@ -56,11 +64,28 @@ def _serialize(s, kind: str) -> dict:
         })
     else:
         data.update({
+            "bill_file_id": s.bill_file_id,
             "party_a_price": str(s.party_a_price), "party_b_price": str(s.party_b_price),
             "power_usage": str(s.power_usage), "loss_rate": str(s.loss_rate),
             "start_reading": str(s.start_reading), "end_reading": str(s.end_reading),
-            "bill_no": s.bill_no,
+            "multiplier": str(s.multiplier), "bill_no": s.bill_no,
         })
+
+    # 详情与打印所需的关联任务档案。电费单没有 assess_id 外键，按结算月份关联。
+    task = db.get(Assessment, s.assess_id) if getattr(s, "assess_id", None) else db.scalar(
+        select(Assessment).where(Assessment.month == s.month, Assessment.is_deleted.is_(False))
+    )
+    data["task"] = None
+    if task is not None:
+        data["task"] = {
+            "id": task.id, "month": task.month,
+            "season": "供热季" if task.season == "heating" else "供冷季",
+            "service_start": task.service_start.isoformat() if task.service_start else None,
+            "service_end": task.service_end.isoformat() if task.service_end else None,
+            "measure_dates": task.measure_dates,
+            "qualified_count": task.qualified_count, "total_count": task.total_count,
+            "status": task.status,
+        }
     return data
 
 
@@ -80,13 +105,13 @@ def gen_service(payload: ServiceSettleIn, db: Session = Depends(get_db), current
         raise HTTPException(status_code=400, detail=str(e))
     log_action(db, operator=current.username, object_type="service_settlement", object_id=s.id,
                action="生成服务费结算单", detail={"month": payload.month, "payable": str(s.payable_amount)})
-    return _serialize(s, "service")
+    return _serialize(db, s, "service")
 
 
 @router.get("/service", summary="服务费结算单列表")
 def list_service(db: Session = Depends(get_db)):
     rows = db.scalars(select(ServiceSettlement).order_by(ServiceSettlement.month.desc())).all()
-    return [_serialize(s, "service") for s in rows]
+    return [_serialize(db, s, "service") for s in rows]
 
 
 @router.post("/power", status_code=201, summary="生成转供电费结算单")
@@ -102,13 +127,13 @@ def gen_power(payload: PowerSettleIn, db: Session = Depends(get_db), current: Cu
         raise HTTPException(status_code=400, detail=str(e))
     log_action(db, operator=current.username, object_type="power_settlement", object_id=s.id,
                action="生成电费结算单", detail={"month": payload.month, "payable": str(s.payable_amount)})
-    return _serialize(s, "power")
+    return _serialize(db, s, "power")
 
 
 @router.get("/power", summary="电费结算单列表")
 def list_power(db: Session = Depends(get_db)):
     rows = db.scalars(select(PowerSettlement).order_by(PowerSettlement.month.desc())).all()
-    return [_serialize(s, "power") for s in rows]
+    return [_serialize(db, s, "power") for s in rows]
 
 
 class TransitionIn(BaseModel):
@@ -154,7 +179,7 @@ def _transition(db, kind, settlement_id, payload, current):
     db.commit()
     log_action(db, operator=current.username, object_type=f"{kind}_settlement", object_id=s.id,
                action=f"结算单{payload.action}", detail={"new_status": s.status})
-    return _serialize(s, kind)
+    return _serialize(db, s, kind)
 
 
 @router.post("/service/{settlement_id}/transition", summary="服务费结算单状态流转")
@@ -165,6 +190,58 @@ def service_transition(settlement_id: int, payload: TransitionIn, db: Session = 
 @router.post("/power/{settlement_id}/transition", summary="电费结算单状态流转")
 def power_transition(settlement_id: int, payload: TransitionIn, db: Session = Depends(get_db), current: CurrentUser = Depends(require_any_member)):
     return _transition(db, "power", settlement_id, payload, current)
+
+
+def _export_excel(
+    settlement_id: int,
+    kind: str,
+    db: Session,
+    current: CurrentUser,
+) -> Response:
+    model = ServiceSettlement if kind == "service" else PowerSettlement
+    settlement = db.get(model, settlement_id)
+    if settlement is None:
+        raise HTTPException(status_code=404, detail="结算单不存在")
+    content = build_settlement_xlsx(_serialize(db, settlement, kind), kind)
+    title = "服务费结算单" if kind == "service" else "转供电费结算单"
+    display_name = f"{settlement.month}_{title}_{settlement.id}.xlsx"
+    fallback_name = f"settlement_{settlement.month}_{settlement.id}.xlsx"
+    log_action(
+        db,
+        operator=current.username,
+        object_type=f"{kind}_settlement",
+        object_id=settlement.id,
+        action="导出结算单Excel",
+        detail={"month": settlement.month, "format": "xlsx"},
+    )
+    return Response(
+        content=content,
+        media_type=XLSX_MEDIA_TYPE,
+        headers={
+            "Content-Disposition": (
+                f"attachment; filename=\"{fallback_name}\"; "
+                f"filename*=UTF-8''{quote(display_name)}"
+            )
+        },
+    )
+
+
+@router.get("/service/{settlement_id}/export/xlsx", summary="导出服务费结算单 Excel")
+def export_service_excel(
+    settlement_id: int,
+    db: Session = Depends(get_db),
+    current: CurrentUser = Depends(require_any_member),
+):
+    return _export_excel(settlement_id, "service", db, current)
+
+
+@router.get("/power/{settlement_id}/export/xlsx", summary="导出转供电费结算单 Excel")
+def export_power_excel(
+    settlement_id: int,
+    db: Session = Depends(get_db),
+    current: CurrentUser = Depends(require_any_member),
+):
+    return _export_excel(settlement_id, "power", db, current)
 
 
 @router.get("/service/{settlement_id}/summary", summary="服务费结算单附加信息（大写/整改标志）")
