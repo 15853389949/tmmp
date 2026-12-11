@@ -100,6 +100,20 @@ class AssessmentItem(Base, CommonMixin):
     judge_basis: Mapped[str] = mapped_column(String(16), comment="温度/符合性")
 
 
+class AssessmentDeduction(Base, CommonMixin):
+    """考核任务内的其他扣减明细（每笔必须附凭据）。"""
+
+    __tablename__ = "biz_assessment_deduction"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    assess_id: Mapped[int] = mapped_column(ForeignKey("biz_assessment.id"), index=True)
+    item_no: Mapped[int] = mapped_column(Integer, default=1, comment="任务内序号")
+    subject: Mapped[str] = mapped_column(String(200), comment="扣减事项")
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), comment="扣减金额（正数）")
+    note: Mapped[str] = mapped_column(Text, comment="扣减说明")
+    attachment_id: Mapped[int | None] = mapped_column(Integer, nullable=True, comment="凭据附件ID")
+
+
 class ServiceSettlement(Base, CommonMixin):
     """服务费结算（BR-09/BR-12/BR-13）。"""
     __tablename__ = "biz_service_settlement"
@@ -112,8 +126,11 @@ class ServiceSettlement(Base, CommonMixin):
     base_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     deduct_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     other_deduct_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=0)
-    other_deduct_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    other_deduct_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     payable_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    project_name: Mapped[str | None] = mapped_column(String(200), nullable=True, comment="生成时项目名称快照")
+    service_unit: Mapped[str | None] = mapped_column(String(200), nullable=True, comment="生成时服务单位快照")
+    config_version_no: Mapped[int | None] = mapped_column(Integer, nullable=True, comment="参数快照版本")
     invoice_file_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     sign_file_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="待确认")
@@ -137,6 +154,20 @@ class PowerSettlement(Base, CommonMixin):
     payable_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     sign_file_id: Mapped[int | None] = mapped_column(Integer, nullable=True, comment="线下签字扫描件附件ID")
     status: Mapped[str] = mapped_column(String(16), default="待确认")
+
+
+class SettlementChange(Base, CommonMixin):
+    """结算单受控变更记录：保存变更前后的业务快照，记录只追加不物理删除。"""
+
+    __tablename__ = "biz_settlement_change"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(16), comment="service/power")
+    settlement_id: Mapped[int] = mapped_column(Integer, index=True)
+    task_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    reason: Mapped[str] = mapped_column(Text, comment="变更原因")
+    before_snapshot: Mapped[dict] = mapped_column(JSON)
+    after_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class SysConfig(Base, CommonMixin):

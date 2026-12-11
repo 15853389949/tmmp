@@ -23,6 +23,7 @@ from app.core.rules import (
 from app.schemas import RoundProgress, TaskProgressOut
 from app.models import (
     Assessment,
+    AssessmentDeduction,
     AssessmentItem,
     Point,
     PowerSettlement,
@@ -167,6 +168,99 @@ def _assert_task_editable(db: Session, assess_id: int | None) -> Assessment | No
     if task.status != "进行中":
         raise ValueError(f"任务已处于「{task.status}」，测温记录已冻结；须先到月度考核解封")
     return task
+
+
+def _assert_deduction_editable(db: Session, assess_id: int) -> Assessment:
+    """其他扣减仅在考核任务进行中允许录入和修改。"""
+    task = db.get(Assessment, assess_id)
+    if task is None or task.is_deleted:
+        raise ValueError("考核任务不存在")
+    if task.status != "进行中":
+        raise ValueError(f"任务已处于「{task.status}」，其他扣减已冻结；须先解封或申请变更")
+    return task
+
+
+def list_deductions(db: Session, assess_id: int) -> list[AssessmentDeduction]:
+    return list(db.scalars(
+        select(AssessmentDeduction)
+        .where(
+            AssessmentDeduction.assess_id == assess_id,
+            AssessmentDeduction.is_deleted.is_(False),
+        )
+        .order_by(AssessmentDeduction.item_no, AssessmentDeduction.id)
+    ).all())
+
+
+def deduction_total(db: Session, assess_id: int) -> Decimal:
+    return sum((row.amount for row in list_deductions(db, assess_id)), Decimal("0"))
+
+
+def create_deduction(
+    db: Session,
+    *,
+    assess_id: int,
+    subject: str,
+    amount: Decimal,
+    note: str,
+    attachment_id: int | None,
+    operator: str,
+) -> AssessmentDeduction:
+    task = _assert_deduction_editable(db, assess_id)
+    subject = subject.strip()
+    note = note.strip()
+    if not subject:
+        raise ValueError("扣减事项不能为空")
+    if not note:
+        raise ValueError("扣减说明不能为空")
+    if amount <= 0:
+        raise ValueError("扣减金额必须大于 0")
+    if attachment_id is not None and attachment_id <= 0:
+        raise ValueError("附件ID无效")
+    next_no = 1 + len(list_deductions(db, assess_id))
+    row = AssessmentDeduction(
+        assess_id=assess_id,
+        item_no=next_no,
+        subject=subject,
+        amount=amount,
+        note=note,
+        attachment_id=attachment_id,
+        created_by=operator,
+        updated_by=operator,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def update_deduction(
+    db: Session,
+    row: AssessmentDeduction,
+    *,
+    subject: str,
+    amount: Decimal,
+    note: str,
+    operator: str,
+) -> AssessmentDeduction:
+    _assert_deduction_editable(db, row.assess_id)
+    if not subject.strip() or not note.strip():
+        raise ValueError("扣减事项和说明不能为空")
+    if amount <= 0:
+        raise ValueError("扣减金额必须大于 0")
+    row.subject = subject.strip()
+    row.amount = amount
+    row.note = note.strip()
+    row.updated_by = operator
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def delete_deduction(db: Session, row: AssessmentDeduction, operator: str) -> None:
+    _assert_deduction_editable(db, row.assess_id)
+    row.is_deleted = True
+    row.updated_by = operator
+    db.commit()
 
 
 def _assert_no_duplicate(
@@ -450,7 +544,15 @@ def summarize_assessment(db: Session, assess_id: int) -> Assessment:
     task.pass_rate = calc_pass_rate(qualified)
     if task.status == "进行中":
         task.status = "待签字"
+
+    # 受控变更或解封后重新汇总：同步仍待确认的服务费结算单。
+    from app.services.settlement import finalize_pending_change, sync_service_settlement_from_task
+
+    settlement = sync_service_settlement_from_task(db, task)
     db.commit()
+    if settlement is not None:
+        finalize_pending_change(db, "service", settlement.id, task)
+        db.commit()
     db.refresh(task)
     return task
 
@@ -504,6 +606,15 @@ def lock_task(db: Session, task: Assessment, sign_file_id: int | None = None) ->
         task.sign_file_id = sign_file_id
     db.commit()
     db.refresh(task)
+    return task
+
+
+def change_unlock_task(db: Session, task: Assessment) -> Assessment:
+    """受控变更：已锁定任务在结算单申请变更时退回到进行中。"""
+    if task.status != "已锁定":
+        raise ValueError(f"当前状态 {task.status} 不允许执行受控变更")
+    task.status = "进行中"
+    db.flush()
     return task
 
 

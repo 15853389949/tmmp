@@ -20,7 +20,100 @@ from app.core.calculator import (
 )
 from app.core.money import to_chinese_amount
 from app.core.rules import BASE_SERVICE_FEE, LOSS_RATE
-from app.models import Assessment, PowerSettlement, ServiceSettlement
+from app.models import (
+    Assessment,
+    AssessmentDeduction,
+    PowerSettlement,
+    ServiceSettlement,
+    SettlementChange,
+)
+from app.services.system_config import document_snapshot
+
+
+def deduction_summary(db: Session, assess_id: int) -> tuple[Decimal, str]:
+    """汇总任务内未删除的其他扣减明细，按序号生成说明。"""
+    rows = db.scalars(
+        select(AssessmentDeduction)
+        .where(
+            AssessmentDeduction.assess_id == assess_id,
+            AssessmentDeduction.is_deleted.is_(False),
+        )
+        .order_by(AssessmentDeduction.item_no, AssessmentDeduction.id)
+    ).all()
+    total = sum((row.amount for row in rows), Decimal("0"))
+    parts = [
+        f"{row.item_no}. {row.subject}：{row.amount:.2f}元；{row.note}"
+        for row in rows
+    ]
+    return total, " | ".join(parts)
+
+
+def _apply_document_snapshot(db: Session, settlement: ServiceSettlement) -> None:
+    snapshot = document_snapshot(db)
+    settlement.project_name = snapshot["project_name"]
+    settlement.service_unit = snapshot["service_unit"]
+    settlement.config_version_no = snapshot["config_version_no"]
+
+
+def sync_service_settlement_from_task(db: Session, task: Assessment) -> ServiceSettlement | None:
+    """任务重新汇总后同步待确认的服务费结算单，已确认/已锁定不改动。"""
+    settlement = db.scalar(
+        select(ServiceSettlement).where(
+            ServiceSettlement.assess_id == task.id,
+            ServiceSettlement.is_deleted.is_(False),
+        )
+    )
+    if settlement is None or settlement.status != "待确认":
+        return None
+    total, note = deduction_summary(db, task.id)
+    deduct_rate = match_deduct_rate(task.pass_rate)
+    _, payable = calc_service_fee(deduct_rate, total)
+    settlement.pass_rate = task.pass_rate
+    settlement.deduct_rate = deduct_rate
+    settlement.other_deduct_amount = total
+    settlement.other_deduct_note = note or None
+    settlement.payable_amount = payable
+    _apply_document_snapshot(db, settlement)
+    db.flush()
+    return settlement
+
+
+def finalize_pending_change(
+    db: Session,
+    kind: str,
+    settlement_id: int,
+    task: Assessment | None = None,
+) -> None:
+    """把最近一次未完成变更记录的变更后快照补齐。"""
+    record = db.scalar(
+        select(SettlementChange)
+        .where(
+            SettlementChange.kind == kind,
+            SettlementChange.settlement_id == settlement_id,
+            SettlementChange.after_snapshot.is_(None),
+            SettlementChange.is_deleted.is_(False),
+        )
+        .order_by(SettlementChange.id.desc())
+        .limit(1)
+    )
+    if record is not None:
+        model = ServiceSettlement if kind == "service" else PowerSettlement
+        settlement = db.get(model, settlement_id)
+        if settlement is not None:
+            record.after_snapshot = settlement_snapshot(settlement, task)
+
+
+def settlement_snapshot(settlement, task: Assessment | None = None) -> dict:
+    return {
+        "settlement_id": settlement.id,
+        "month": settlement.month,
+        "status": settlement.status,
+        "payable_amount": str(settlement.payable_amount),
+        "other_deduct_amount": str(settlement.other_deduct_amount),
+        "other_deduct_note": settlement.other_deduct_note,
+        "pass_rate": str(settlement.pass_rate),
+        "task_status": task.status if task else None,
+    }
 
 
 def create_service_settlement(
@@ -46,6 +139,11 @@ def create_service_settlement(
     if month != task.month:
         raise ValueError(f"结算月份应为服务期结束月 {task.month}")
 
+    detail_total, detail_note = deduction_summary(db, task.id)
+    if detail_total > 0:
+        other_deduct_amount = detail_total
+        other_deduct_note = detail_note
+
     deduct_rate = match_deduct_rate(task.pass_rate)
     deduct_amount, payable = calc_service_fee(deduct_rate, other_deduct_amount)
     existing = db.scalar(
@@ -65,6 +163,7 @@ def create_service_settlement(
     settlement.payable_amount = payable
     settlement.status = "待确认"
     settlement.updated_by = created_by
+    _apply_document_snapshot(db, settlement)
     if existing is None:
         settlement.created_by = created_by
         db.add(settlement)
@@ -107,6 +206,8 @@ def create_power_settlement(
     if existing is None:
         settlement.created_by = created_by
         db.add(settlement)
+    db.commit()
+    finalize_pending_change(db, "power", settlement.id)
     db.commit()
     db.refresh(settlement)
     return settlement

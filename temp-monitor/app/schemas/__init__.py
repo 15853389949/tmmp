@@ -67,6 +67,50 @@ class TaskOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class DeductionOut(BaseModel):
+    id: int
+    assess_id: int
+    item_no: int
+    subject: str
+    amount: Decimal
+    note: str
+    attachment_id: int | None = None
+    attachment_name: str | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class SystemConfigOut(BaseModel):
+    config_key: str
+    config_value: str
+    version_no: int
+    effective_date: date
+    remark: str | None = None
+
+
+class SystemConfigIn(BaseModel):
+    value: str = Field(min_length=1, max_length=256)
+    remark: str | None = Field(default=None, max_length=300)
+
+
+class SettlementChangeIn(BaseModel):
+    reason: str = Field(min_length=1, max_length=500, description="变更原因")
+
+
+class SettlementChangeOut(BaseModel):
+    id: int
+    kind: str
+    settlement_id: int
+    task_id: int | None
+    reason: str
+    before_snapshot: dict
+    after_snapshot: dict | None = None
+    created_by: str | None = None
+    created_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
 class RoundProgress(BaseModel):
     measure_seq: int
     valid_count: int

@@ -15,11 +15,25 @@ from app.api.deps import (
 from app.core.rules import UserRole
 from app.core.money import to_chinese_amount
 from app.database import get_db
-from app.models import Assessment, PowerSettlement, ServiceSettlement
+from app.models import (
+    Assessment,
+    PowerSettlement,
+    ServiceSettlement,
+    SettlementChange,
+)
+from app.schemas import SettlementChangeIn, SettlementChangeOut
+from app.services.assessment_evidence import (
+    XLSX_MEDIA_TYPE as EVIDENCE_XLSX_MEDIA_TYPE,
+    build_evidence_data,
+    build_evidence_xlsx,
+)
+from app.services.assessment import change_unlock_task
 from app.services.audit import log_action
 from app.services.settlement import (
     create_power_settlement,
     create_service_settlement,
+    finalize_pending_change,
+    settlement_snapshot,
     settlement_summary,
 )
 from app.services.settlement_export import XLSX_MEDIA_TYPE, build_settlement_xlsx
@@ -47,6 +61,9 @@ def _serialize(db: Session, s, kind: str) -> dict:
         "id": s.id, "month": s.month, "status": s.status,
         "payable_amount": str(s.payable_amount),
         "payable_chinese": to_chinese_amount(s.payable_amount),
+        "project_name": getattr(s, "project_name", None),
+        "service_unit": getattr(s, "service_unit", None),
+        "config_version_no": getattr(s, "config_version_no", None),
         "sign_file_id": s.sign_file_id,
         "created_by": s.created_by,
         "created_at": s.created_at.isoformat(sep=" ") if s.created_at else None,
@@ -192,6 +209,98 @@ def power_transition(settlement_id: int, payload: TransitionIn, db: Session = De
     return _transition(db, "power", settlement_id, payload, current)
 
 
+def _request_change(
+    settlement_id: int,
+    kind: str,
+    reason: str,
+    db: Session,
+    current: CurrentUser,
+) -> SettlementChange:
+    model = ServiceSettlement if kind == "service" else PowerSettlement
+    settlement = db.get(model, settlement_id)
+    if settlement is None or settlement.is_deleted:
+        raise HTTPException(status_code=404, detail="结算单不存在")
+    if settlement.status != "已锁定":
+        raise HTTPException(status_code=409, detail="仅已锁定结算单可申请受控变更")
+
+    task = None
+    if kind == "service" and settlement.assess_id:
+        task = db.get(Assessment, settlement.assess_id)
+    before = settlement_snapshot(settlement, task)
+    record = SettlementChange(
+        kind=kind,
+        settlement_id=settlement_id,
+        task_id=task.id if task else None,
+        reason=reason.strip(),
+        before_snapshot=before,
+        created_by=current.username,
+        updated_by=current.username,
+    )
+    db.add(record)
+    settlement.status = "待确认"
+    settlement.updated_by = current.username
+    if task is not None:
+        try:
+            change_unlock_task(db, task)
+        except ValueError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+    db.commit()
+    db.refresh(record)
+    log_action(
+        db, operator=current.username,
+        object_type=f"{kind}_settlement", object_id=settlement_id,
+        action="申请受控变更",
+        detail={"reason": reason.strip(), "change_id": record.id, "before": before},
+    )
+    return record
+
+
+@router.post("/service/{settlement_id}/change/unlock", response_model=SettlementChangeOut, summary="服务费结算单申请受控变更")
+def service_change_unlock(
+    settlement_id: int,
+    payload: SettlementChangeIn,
+    db: Session = Depends(get_db),
+    current: CurrentUser = Depends(require_admin),
+):
+    return _request_change(settlement_id, "service", payload.reason, db, current)
+
+
+@router.post("/power/{settlement_id}/change/unlock", response_model=SettlementChangeOut, summary="电费结算单申请受控变更")
+def power_change_unlock(
+    settlement_id: int,
+    payload: SettlementChangeIn,
+    db: Session = Depends(get_db),
+    current: CurrentUser = Depends(require_admin),
+):
+    return _request_change(settlement_id, "power", payload.reason, db, current)
+
+
+@router.get("/service/{settlement_id}/changes", response_model=list[SettlementChangeOut], summary="服务费结算单变更记录")
+def service_changes(settlement_id: int, db: Session = Depends(get_db)):
+    return list(db.scalars(
+        select(SettlementChange)
+        .where(
+            SettlementChange.kind == "service",
+            SettlementChange.settlement_id == settlement_id,
+            SettlementChange.is_deleted.is_(False),
+        )
+        .order_by(SettlementChange.id.desc())
+    ).all())
+
+
+@router.get("/power/{settlement_id}/changes", response_model=list[SettlementChangeOut], summary="电费结算单变更记录")
+def power_changes(settlement_id: int, db: Session = Depends(get_db)):
+    return list(db.scalars(
+        select(SettlementChange)
+        .where(
+            SettlementChange.kind == "power",
+            SettlementChange.settlement_id == settlement_id,
+            SettlementChange.is_deleted.is_(False),
+        )
+        .order_by(SettlementChange.id.desc())
+    ).all())
+
+
 def _export_excel(
     settlement_id: int,
     kind: str,
@@ -242,6 +351,39 @@ def export_power_excel(
     current: CurrentUser = Depends(require_any_member),
 ):
     return _export_excel(settlement_id, "power", db, current)
+
+
+def _service_evidence(db: Session, settlement_id: int) -> dict:
+    settlement = db.get(ServiceSettlement, settlement_id)
+    if settlement is None or settlement.is_deleted:
+        raise HTTPException(status_code=404, detail="结算单不存在")
+    task = db.get(Assessment, settlement.assess_id) if settlement.assess_id else None
+    if task is None:
+        raise HTTPException(status_code=409, detail="该结算单没有关联考核任务")
+    return build_evidence_data(
+        db, task,
+        settlement.project_name or "",
+        settlement.service_unit or "",
+    )
+
+
+@router.get("/service/{settlement_id}/evidence", summary="服务费结算单关联考核依据")
+def service_evidence(settlement_id: int, db: Session = Depends(get_db)):
+    return _service_evidence(db, settlement_id)
+
+
+@router.get("/service/{settlement_id}/evidence/export/xlsx", summary="导出结算单关联考核依据 Excel")
+def service_evidence_xlsx(settlement_id: int, db: Session = Depends(get_db)):
+    data = _service_evidence(db, settlement_id)
+    display_name = f"{data['month']}_考核依据附件_{settlement_id}.xlsx"
+    return Response(
+        content=build_evidence_xlsx(data),
+        media_type=EVIDENCE_XLSX_MEDIA_TYPE,
+        headers={"Content-Disposition": (
+            f"attachment; filename=\"evidence_{settlement_id}.xlsx\"; "
+            f"filename*=UTF-8''{quote(display_name)}"
+        )},
+    )
 
 
 @router.get("/service/{settlement_id}/summary", summary="服务费结算单附加信息（大写/整改标志）")

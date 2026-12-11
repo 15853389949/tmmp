@@ -18,11 +18,20 @@
         </header>
 
         <div class="dialog-body">
-          <article class="print-sheet">
+          <AssessmentEvidencePreview
+            v-if="evidence"
+            :data="evidence"
+            :exporting="exportingEvidence"
+            @close="evidence = null"
+            @export="exportEvidence"
+          />
+
+          <article v-if="!evidence" class="print-sheet">
             <header class="sheet-head">
               <div>
-                <p class="sheet-org">温度监测管理平台</p>
+                <p class="sheet-org">{{ data.project_name || '淄博商厦总店冷热联供能源托管技术服务项目' }}</p>
                 <h1>{{ title }}</h1>
+                <p class="sheet-sub">服务单位：{{ data.service_unit || '山东泰和热力股份有限公司' }}</p>
                 <p class="sheet-sub">{{ data.month }} · 单据编号 {{ data.id }}</p>
               </div>
             </header>
@@ -85,6 +94,7 @@
             <button class="btn" @click="emit('close')">关闭</button>
             <button class="btn" @click="print">打印</button>
             <button class="btn" @click="exportPdf">导出 PDF</button>
+            <button class="btn" v-if="kind === 'service'" :disabled="loadingEvidence" @click="openEvidence">{{ loadingEvidence ? '加载中…' : '查看考核依据' }}</button>
             <button class="btn primary" :disabled="exporting" @click="exportExcel">{{ exporting ? '导出中…' : '导出 Excel' }}</button>
           </div>
         </footer>
@@ -94,8 +104,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { settlementsApi } from '@/api'
+import AssessmentEvidencePreview from '@/components/AssessmentEvidencePreview.vue'
+import type { EvidenceData } from '@/components/AssessmentEvidencePreview.vue'
 import { useToastStore } from '@/stores/toast'
 
 export interface SettlementTask {
@@ -130,8 +142,12 @@ const emit = defineEmits<{ close: [] }>()
 const dialogRef = ref<HTMLElement | null>(null)
 const closeBtn = ref<HTMLButtonElement | null>(null)
 const exporting = ref(false)
+const loadingEvidence = ref(false)
+const exportingEvidence = ref(false)
+const evidence = ref<EvidenceData | null>(null)
 const toast = useToastStore()
 const task = computed(() => props.data?.task)
+watch(() => props.data, () => { evidence.value = null })
 const title = computed(() => props.kind === 'service' ? '服务费结算单' : '转供电费结算单')
 const numberFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 })
 const moneyFormatter = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -179,6 +195,44 @@ async function exportExcel() {
     exporting.value = false
   }
 }
+function download(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+async function openEvidence() {
+  if (!props.data || loadingEvidence.value) return
+  loadingEvidence.value = true
+  try {
+    const { data } = await settlementsApi.serviceEvidence(props.data.id)
+    evidence.value = data
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '考核依据加载失败')
+  } finally {
+    loadingEvidence.value = false
+  }
+}
+
+async function exportEvidence() {
+  if (!props.data || exportingEvidence.value) return
+  exportingEvidence.value = true
+  try {
+    const { data } = await settlementsApi.exportServiceEvidence(props.data.id)
+    download(data, `${props.data.month}_考核表.xlsx`)
+    toast.success('考核表 Excel 已导出')
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '考核表导出失败')
+  } finally {
+    exportingEvidence.value = false
+  }
+}
+
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     e.preventDefault()
@@ -244,6 +298,9 @@ function restoreTitle() {
 .amount-box span { font-size: 13px; }
 .amount-box strong { float: right; font-family: var(--font-num); font-size: 22px; }
 .amount-box p { clear: both; margin: 12px 0 0; padding-top: 10px; border-top: 1px dashed #d6d3d1; font-size: 13px; }
+.evidence-tbl { width: 100%; border-collapse: collapse; font-size: 10px; }
+.evidence-tbl th, .evidence-tbl td { padding: 4px 6px; border: 1px solid #d6d3d1; text-align: left; vertical-align: top; }
+.evidence-tbl th { background: #f7f6f3; font-weight: 600; }
 .sheet-foot { margin-top: 32px; color: #57534e; font-size: 12px; }
 .signature-line { display: flex; justify-content: space-between; gap: 24px; margin-top: 36px; }
 .signature-line span { flex: 1; padding-top: 8px; border-top: 1px solid #a8a29e; }

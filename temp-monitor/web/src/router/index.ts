@@ -22,6 +22,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'monitoring', name: 'monitoring', component: () => import('@/views/MonitoringView.vue'), meta: { title: '平台监测' } },
       { path: 'reports', name: 'reports', component: () => import('@/views/ReportsView.vue'), meta: { title: '历史报表' } },
       { path: 'attachments', name: 'attachments', component: () => import('@/views/AttachmentsView.vue'), meta: { title: '附件管理' } },
+      { path: 'system-config', name: 'system-config', component: () => import('@/views/SystemConfigView.vue'), meta: { title: '系统参数' } },
     ],
   },
 ]

@@ -9,7 +9,7 @@
 
     <ConditionBar :season="activeSeason" :note="selectedTask ? `当前任务 ${selectedTask.month}` : '选中任务可查看对应工况'" />
 
-    <div class="card card-pad" v-if="showCreate">
+    <div ref="createCardRef" class="card card-pad" v-if="showCreate">
       <h3 class="card-title">生成月度考核任务</h3>
       <div v-if="createError" class="msg-error">{{ createError }}</div>
       <form @submit.prevent="onCreate">
@@ -53,19 +53,28 @@
       <p class="muted small">服务期默认上月 15 日至本月 14 日，可人工调整；三次测温日期必须落在服务期内。任务月份随服务期结束月自动确定，固定 16 测点 × 3 次 = 48 条明细。</p>
     </div>
 
-    <div class="card card-pad" v-if="unsealingTask">
-      <h3 class="card-title">解封考核任务 · {{ unsealingTask.month }}</h3>
-      <p class="muted small">解封后任务退回「进行中」，可重新修改测温；修改完成请再次执行「汇总核算」。</p>
-      <div v-if="unsealError" class="msg-error">{{ unsealError }}</div>
-      <form class="inline-form" @submit.prevent="onUnseal">
-        <div class="form-field grow">
-          <label>解封原因（必填，写入审计日志）</label>
-          <input v-model="unsealReason" type="text" required maxlength="500" placeholder="例如：T01 温度录入错误需更正" />
-        </div>
-        <button class="btn primary" type="submit" :disabled="unsealing">{{ unsealing ? '解封中…' : '确认解封' }}</button>
-        <button class="btn" type="button" @click="unsealingTask = null">取消</button>
-      </form>
-    </div>
+    <Teleport to="body">
+      <div v-if="unsealingTask" class="reason-backdrop" @click.self="unsealingTask = null">
+        <section ref="unsealDialogRef" class="reason-dialog" role="dialog" aria-modal="true" aria-labelledby="unseal-title" @keydown="onUnsealKeydown">
+          <header class="reason-head">
+            <h3 id="unseal-title">解封考核任务 · {{ unsealingTask.month }}</h3>
+            <button class="icon-btn" aria-label="关闭解封窗口" @click="unsealingTask = null">×</button>
+          </header>
+          <div class="reason-body">
+            <p class="muted small">解封后任务退回「进行中」，可重新修改测温和其他扣减；修改完成请再次执行「汇总核算」。</p>
+            <div v-if="unsealError" class="msg-error">{{ unsealError }}</div>
+            <form id="unseal-form" @submit.prevent="onUnseal">
+              <label for="unseal-reason">解封原因（必填，写入审计日志）</label>
+              <input id="unseal-reason" ref="unsealReasonField" v-model="unsealReason" type="text" required maxlength="500" placeholder="例如：T01 温度录入错误需更正" />
+            </form>
+          </div>
+          <footer class="reason-actions">
+            <button class="btn" type="button" @click="unsealingTask = null">取消</button>
+            <button class="btn primary" type="submit" form="unseal-form" :disabled="unsealing">{{ unsealing ? '解封中…' : '确认解封' }}</button>
+          </footer>
+        </section>
+      </div>
+    </Teleport>
 
     <div class="card card-pad ledger">
       <h3 class="card-title">考核任务列表</h3>
@@ -85,9 +94,9 @@
               tabindex="0"
               role="button"
               :aria-pressed="selectedId === t.id"
-              @click="selectedId = t.id"
-              @keydown.enter="selectedId = t.id"
-              @keydown.space.prevent="selectedId = t.id"
+              @click="selectTask(t.id)"
+              @keydown.enter="selectTask(t.id)"
+              @keydown.space.prevent="selectTask(t.id)"
             >
               <td><b>{{ t.month }}</b></td>
               <td>{{ t.season === 'heating' ? '供热季' : '供冷季' }}</td>
@@ -104,9 +113,12 @@
       </div>
     </div>
 
-    <div class="card card-pad ledger" v-if="detailTask">
-      <h3 class="card-title">{{ detailTask.month }} 考核明细（{{ items.length }} 条）</h3>
-      <div class="table-wrap">
+    <div ref="detailPanelRef" class="card card-pad ledger" v-if="detailTask">
+      <div class="detail-head">
+        <h3 class="card-title">{{ detailTask.month }} 考核明细（{{ items.length }} 条）</h3>
+        <button class="btn small-btn" @click="openEvidencePreview(detailTask)">生成考核表</button>
+      </div>
+      <div v-if="detailsExpanded" class="table-wrap">
         <table class="tbl">
           <thead>
             <tr><th scope="col">测点</th><th scope="col">位置</th><th scope="col">次序</th><th scope="col">达标判定</th><th scope="col">判定依据</th><th scope="col" class="num ref-col">平台参考温度</th></tr>
@@ -127,17 +139,64 @@
           </tbody>
         </table>
       </div>
+      <div v-else class="empty">48 条考核明细已收起，点击工具栏“明细”可再次展开。</div>
     </div>
+
+    <div class="card card-pad ledger" v-if="detailTask">
+      <div class="detail-head">
+        <h3 class="card-title">其他扣减明细</h3>
+        <div class="sum-line">合计：<b>{{ money(deductionTotal) }} 元</b>（{{ deductions.length }} 笔）</div>
+      </div>
+      <p class="muted small">由管理员在当前任务“进行中”阶段录入；每笔必须填写事项、金额、说明并上传凭据。汇总后自动冻结并关联到服务费结算单。</p>
+      <form v-if="canConfirm && detailTask.status === '进行中'" class="inline-form deduction-form" @submit.prevent="saveDeduction">
+        <div class="form-field"><label>扣减事项</label><input v-model="deductionForm.subject" required maxlength="200" /></div>
+        <div class="form-field mw-140"><label>金额（元）</label><input v-model="deductionForm.amount" type="number" min="0.01" step="0.01" required /></div>
+        <div class="form-field grow"><label>扣减说明</label><input v-model="deductionForm.note" required maxlength="500" /></div>
+        <div class="form-field" v-if="!editingDeductionId"><label>凭据附件</label><input type="file" required @change="onDeductionFile" /></div>
+        <button class="btn primary" type="submit" :disabled="savingDeduction">{{ editingDeductionId ? '保存修改' : '新增扣减' }}</button>
+        <button v-if="editingDeductionId" class="btn" type="button" @click="resetDeductionForm">取消</button>
+      </form>
+      <div v-if="deductionError" class="msg-error">{{ deductionError }}</div>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead><tr><th scope="col">序号</th><th scope="col">扣减事项</th><th scope="col" class="num">金额</th><th scope="col">说明</th><th scope="col">凭据</th><th scope="col">操作</th></tr></thead>
+          <tbody>
+            <tr v-for="row in deductions" :key="row.id">
+              <td>{{ row.item_no }}</td>
+              <td>{{ row.subject }}</td>
+              <td class="num money">{{ money(row.amount) }} 元</td>
+              <td class="small">{{ row.note }}</td>
+              <td><a v-if="row.attachment_id" :href="attachmentsApi.downloadUrl(row.attachment_id)" target="_blank" rel="noopener">{{ row.attachment_name || '查看凭据' }}</a><span v-else>—</span></td>
+              <td v-if="canConfirm && detailTask.status === '进行中'">
+                <button class="btn small-btn" @click="editDeduction(row)">编辑</button>
+                <button class="btn small-btn danger" @click="removeDeduction(row)">删除</button>
+              </td>
+              <td v-else>已冻结</td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-if="!deductions.length" class="empty">暂无其他扣减明细</div>
+      </div>
+    </div>
+
+    <AssessmentEvidencePreview
+      :data="evidencePreview"
+      :exporting="evidenceExporting"
+      @close="evidencePreview = null"
+      @export="exportEvidenceFile"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
-import { assessmentsApi, monitoringApi } from '@/api'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { assessmentsApi, attachmentsApi, monitoringApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
 import { useConfirmStore } from '@/stores/confirm'
 import ActionToolbar from '@/components/ActionToolbar.vue'
+import AssessmentEvidencePreview from '@/components/AssessmentEvidencePreview.vue'
+import type { EvidenceData } from '@/components/AssessmentEvidencePreview.vue'
 import ConditionBar from '@/components/ConditionBar.vue'
 import SkeletonTable from '@/components/SkeletonTable.vue'
 import type { ToolbarAction } from '@/components/action-toolbar'
@@ -145,12 +204,14 @@ import { rateTag, statusTag, currentMonth, formatPercent } from '@/utils/format'
 
 interface Task { id: number; month: string; season: string; qualified_count: number; total_count: number; pass_rate: string; status: string; measure_dates: string[] }
 interface Item { point_no: string; floor: string; location: string; measure_seq: number; is_qualified: boolean | null; judge_basis: string | null }
+interface Deduction { id: number; assess_id: number; item_no: number; subject: string; amount: string; note: string; attachment_id: number | null; attachment_name: string | null }
 
 const auth = useAuthStore()
 const tasks = ref<Task[]>([])
 const items = ref<Item[]>([])
 const monitorReadings = ref<{ point_no: string; collect_time: string; temp_value: string | null }[]>([])
 const detailTask = ref<Task | null>(null)
+const detailsExpanded = ref(false)
 const progressByTask = ref<Record<number, boolean>>({})
 const loading = ref(true)
 const creating = ref(false)
@@ -164,6 +225,20 @@ const unsealingTask = ref<Task | null>(null)
 const unsealReason = ref('')
 const unsealing = ref(false)
 const unsealError = ref('')
+const unsealDialogRef = ref<HTMLElement | null>(null)
+const unsealReasonField = ref<HTMLInputElement | null>(null)
+const createCardRef = ref<HTMLElement | null>(null)
+const detailPanelRef = ref<HTMLElement | null>(null)
+let unsealPreviousOverflow = ''
+const deductions = ref<Deduction[]>([])
+const deductionTotal = ref('0')
+const deductionForm = reactive({ subject: '', amount: '', note: '' })
+const deductionFile = ref<File | null>(null)
+const editingDeductionId = ref<number | null>(null)
+const savingDeduction = ref(false)
+const deductionError = ref('')
+const evidencePreview = ref<EvidenceData | null>(null)
+const evidenceExporting = ref(false)
 const toast = useToastStore()
 const confirm = useConfirmStore()
 const selectedTask = computed(() => tasks.value.find((t) => t.id === selectedId.value) ?? null)
@@ -181,7 +256,10 @@ function isUnsealed(t: Task): boolean {
 
 const toolbarActions = computed<ToolbarAction[]>(() => {
   const t = selectedTask.value
-  const actions: ToolbarAction[] = [{ key: 'detail', label: '明细', disabled: !t }]
+  const actions: ToolbarAction[] = [
+    { key: 'detail', label: detailsExpanded.value ? '收起明细' : '明细', disabled: !t },
+    { key: 'evidence', label: '生成考核表', disabled: !t },
+  ]
   const inProgress = t?.status === '进行中'
   const pendingSign = t?.status === '待签字'
 
@@ -222,7 +300,8 @@ const toolbarActions = computed<ToolbarAction[]>(() => {
 
 function onToolbarAction(key: string) {
   if (key === 'create') showCreate.value = !showCreate.value
-  else if (key === 'detail') viewSelected()
+  else if (key === 'detail') toggleDetail()
+  else if (key === 'evidence' && selectedTask.value) openEvidencePreview(selectedTask.value)
   else if (key === 'summarize') onSummarizeSelected()
   else if (key === 'lock') onLockSelected()
   else if (key === 'unseal') onUnsealSelected()
@@ -265,6 +344,126 @@ function itemRefTemp(it: Item): string {
     if (!best || diff < best.diff) best = { temp: m.temp_value, diff }
   }
   return best ? (best.temp ?? '—') : '—'
+}
+
+function money(value: unknown) {
+  const n = Number(value)
+  return Number.isFinite(n) ? new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n) : '0.00'
+}
+
+function resetDeductionForm() {
+  deductionForm.subject = ''
+  deductionForm.amount = ''
+  deductionForm.note = ''
+  deductionFile.value = null
+  editingDeductionId.value = null
+  deductionError.value = ''
+}
+
+function onDeductionFile(e: Event) {
+  deductionFile.value = (e.target as HTMLInputElement).files?.[0] ?? null
+}
+
+async function loadDeductions(taskId: number) {
+  const [list, summary] = await Promise.all([
+    assessmentsApi.deductions(taskId),
+    assessmentsApi.deductionSummary(taskId),
+  ])
+  deductions.value = list.data
+  deductionTotal.value = summary.data.total
+}
+
+async function openEvidencePreview(t: Task) {
+  try {
+    const { data } = await assessmentsApi.evidence(t.id)
+    evidencePreview.value = data
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '考核表生成失败')
+  }
+}
+
+async function exportEvidenceFile() {
+  if (!evidencePreview.value || evidenceExporting.value) return
+  evidenceExporting.value = true
+  try {
+    const taskId = evidencePreview.value.task_id
+    const month = evidencePreview.value.month
+    const { data } = await assessmentsApi.exportEvidence(taskId)
+    const url = URL.createObjectURL(data)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${month}_考核表.xlsx`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    toast.success('考核表 Excel 已导出')
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '导出失败')
+  } finally {
+    evidenceExporting.value = false
+  }
+}
+
+function editDeduction(row: Deduction) {
+  editingDeductionId.value = row.id
+  deductionForm.subject = row.subject
+  deductionForm.amount = row.amount
+  deductionForm.note = row.note
+  deductionFile.value = null
+  deductionError.value = ''
+}
+
+async function saveDeduction() {
+  if (!detailTask.value) return
+  if (!editingDeductionId.value && !deductionFile.value) {
+    deductionError.value = '请上传扣减凭据'
+    return
+  }
+  savingDeduction.value = true
+  deductionError.value = ''
+  try {
+    if (editingDeductionId.value) {
+      await assessmentsApi.updateDeduction(detailTask.value.id, editingDeductionId.value, {
+        subject: deductionForm.subject,
+        amount: deductionForm.amount,
+        note: deductionForm.note,
+      })
+      toast.success('扣减明细已更新')
+    } else {
+      await assessmentsApi.addDeduction(detailTask.value.id, {
+        subject: deductionForm.subject,
+        amount: deductionForm.amount,
+        note: deductionForm.note,
+        file: deductionFile.value!,
+      })
+      toast.success('扣减明细已新增')
+    }
+    resetDeductionForm()
+    await loadDeductions(detailTask.value.id)
+  } catch (e) {
+    deductionError.value = e instanceof Error ? e.message : '保存失败'
+  } finally {
+    savingDeduction.value = false
+  }
+}
+
+async function removeDeduction(row: Deduction) {
+  if (!detailTask.value) return
+  const ok = await confirm.ask({
+    title: '删除其他扣减',
+    message: `确定删除第 ${row.item_no} 笔扣减？该操作会保留审计记录。`,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!ok) return
+  try {
+    await assessmentsApi.removeDeduction(detailTask.value.id, row.id)
+    await loadDeductions(detailTask.value.id)
+    toast.success('扣减明细已删除')
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '删除失败')
+  }
 }
 
 async function load() {
@@ -324,8 +523,25 @@ function onDeleteSelected() {
   if (selectedTask.value) onDelete(selectedTask.value)
 }
 
-function viewSelected() {
-  if (selectedTask.value) viewDetail(selectedTask.value)
+async function selectTask(taskId: number) {
+  if (selectedId.value === taskId) return
+  selectedId.value = taskId
+  detailsExpanded.value = false
+  if (detailTask.value && selectedTask.value) {
+    await viewDetail(selectedTask.value)
+  }
+}
+
+async function toggleDetail() {
+  if (!selectedTask.value) return
+  if (detailsExpanded.value) {
+    detailsExpanded.value = false
+    return
+  }
+  detailsExpanded.value = true
+  await viewDetail(selectedTask.value)
+  await nextTick()
+  detailPanelRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 function onSummarizeSelected() {
@@ -363,6 +579,48 @@ async function onLock(t: Task) {
     lockingId.value = null
   }
 }
+
+function onUnsealKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    unsealingTask.value = null
+    return
+  }
+  if (e.key !== 'Tab') return
+  const nodes = unsealDialogRef.value?.querySelectorAll<HTMLElement>('button, input, [tabindex="0"]')
+  if (!nodes?.length) return
+  const first = nodes[0]
+  const last = nodes[nodes.length - 1]
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault()
+    last.focus()
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault()
+    first.focus()
+  }
+}
+
+watch(showCreate, async (visible) => {
+  if (!visible) return
+  await nextTick()
+  createCardRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  createCardRef.value?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true })
+})
+
+watch(unsealingTask, async (task) => {
+  if (task) {
+    unsealPreviousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    await nextTick()
+    unsealReasonField.value?.focus()
+  } else {
+    document.body.style.overflow = unsealPreviousOverflow
+  }
+})
+
+onUnmounted(() => {
+  document.body.style.overflow = unsealPreviousOverflow
+})
 
 async function onUnseal() {
   if (!unsealingTask.value) return
@@ -410,7 +668,11 @@ async function onDelete(t: Task) {
 
 async function viewDetail(t: Task) {
   detailTask.value = t
-  items.value = (await assessmentsApi.items(t.id)).data
+  const [taskItems] = await Promise.all([
+    assessmentsApi.items(t.id),
+    loadDeductions(t.id),
+  ])
+  items.value = taskItems.data
 }
 
 async function onSummarize(t: Task) {
@@ -421,7 +683,7 @@ async function onSummarize(t: Task) {
     detailTask.value = t
     items.value = (await assessmentsApi.items(t.id)).data
     toast.success(`汇总完成：达标 ${data.qualified_count}/${data.total_count}，达标率 ${formatPercent(data.pass_rate)}`)
-    await loadProgress()
+    await Promise.all([loadProgress(), loadDeductions(t.id)])
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '汇总失败')
   } finally {
@@ -431,3 +693,24 @@ async function onSummarize(t: Task) {
 
 onMounted(load)
 </script>
+
+<style scoped>
+.detail-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; flex-wrap: wrap; }
+.card.ledger { scroll-margin-top: 82px; }
+.sum-line { color: var(--ink-2); font-size: var(--fs-sm); }
+.deduction-form { align-items: flex-end; margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.deduction-form .form-field { flex: 1 1 180px; }
+.mw-140 { max-width: 160px; }
+.small-btn { padding: 4px 9px; min-height: 28px; font-size: var(--fs-xs); }
+.btn.danger { color: #b91c1c; border-color: #fecaca; }
+.reason-backdrop { position: fixed; inset: 0; z-index: 180; display: grid; place-items: center; padding: 20px; background: rgba(28,25,23,.5); }
+.reason-dialog { width: min(520px, 100%); background: var(--card); border-radius: 12px; box-shadow: var(--shadow-toast); overflow: hidden; }
+.reason-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.reason-head h3 { margin: 0; font-size: var(--fs-lg); }
+.icon-btn { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink-2); cursor: pointer; font-size: 20px; line-height: 1; }
+.reason-body { padding: 20px; }
+.reason-body p { margin: 0 0 16px; line-height: 1.6; }
+.reason-body label { display: block; margin-bottom: 6px; font-size: var(--fs-sm); font-weight: 600; }
+.reason-body input { width: 100%; }
+.reason-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--line); }
+</style>

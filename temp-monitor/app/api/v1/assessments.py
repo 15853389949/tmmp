@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from decimal import Decimal, InvalidOperation
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -11,16 +14,29 @@ from app.api.deps import CurrentUser, require_admin, require_roles
 from app.core.rules import UserRole
 from app.database import get_db
 from app.models import Assessment, PowerSettlement, ServiceSettlement
-from app.schemas import TaskCreateIn, TaskLockIn, TaskOut, TaskProgressOut, TaskUnsealIn
+from app.models import AssessmentDeduction, Attachment
+from app.schemas import DeductionOut, TaskCreateIn, TaskLockIn, TaskOut, TaskProgressOut, TaskUnsealIn
 from app.services.assessment import (
+    create_deduction,
     create_month_task,
+    deduction_total,
+    delete_deduction,
     delete_month_task,
+    list_deductions,
     lock_task,
     summarize_assessment,
     task_progress,
     unseal_task,
+    update_deduction,
 )
+from app.services.assessment_evidence import (
+    XLSX_MEDIA_TYPE,
+    build_evidence_data,
+    build_evidence_xlsx,
+)
+from app.services.attachment import save_attachment
 from app.services.audit import log_action
+from app.services.system_config import document_snapshot
 
 router = APIRouter()
 
@@ -123,6 +139,141 @@ def list_items(task_id: int, db: Session = Depends(get_db)):
         }
         for item, no, floor, loc in rows
     ]
+
+
+def _deduction_out(db: Session, row: AssessmentDeduction) -> DeductionOut:
+    attachment = db.get(Attachment, row.attachment_id) if row.attachment_id else None
+    return DeductionOut(
+        id=row.id,
+        assess_id=row.assess_id,
+        item_no=row.item_no,
+        subject=row.subject,
+        amount=row.amount,
+        note=row.note,
+        attachment_id=row.attachment_id,
+        attachment_name=attachment.file_name if attachment else None,
+    )
+
+
+def _parse_amount(value: str) -> Decimal:
+    try:
+        return Decimal(value)
+    except (InvalidOperation, ValueError):
+        raise HTTPException(status_code=400, detail="扣减金额格式无效")
+
+
+@router.get("/tasks/{task_id}/deductions", response_model=list[DeductionOut], summary="任务其他扣减明细")
+def list_task_deductions(task_id: int, db: Session = Depends(get_db)):
+    _active_task(db, task_id)
+    return [_deduction_out(db, row) for row in list_deductions(db, task_id)]
+
+
+@router.get("/tasks/{task_id}/deductions/summary", summary="任务其他扣减汇总")
+def task_deduction_summary(task_id: int, db: Session = Depends(get_db)):
+    _active_task(db, task_id)
+    return {"total": str(deduction_total(db, task_id)), "count": len(list_deductions(db, task_id))}
+
+
+@router.post("/tasks/{task_id}/deductions", response_model=DeductionOut, status_code=201, summary="新增其他扣减（含必传凭据）")
+def add_task_deduction(
+    task_id: int,
+    subject: str = Form(...),
+    amount: str = Form(...),
+    note: str = Form(...),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current: CurrentUser = Depends(require_admin),
+):
+    _active_task(db, task_id)
+    try:
+        row = create_deduction(
+            db, assess_id=task_id, subject=subject, amount=_parse_amount(amount),
+            note=note, attachment_id=None, operator=current.username,
+        )
+        attachment = save_attachment(db, file, "assessment_deduction", row.id, current.username)
+        row.attachment_id = attachment.id
+        row.updated_by = current.username
+        db.commit()
+        db.refresh(row)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+    log_action(db, operator=current.username, object_type="assessment", object_id=task_id,
+               action="新增其他扣减", detail={"deduction_id": row.id, "amount": str(row.amount)})
+    return _deduction_out(db, row)
+
+
+@router.put("/tasks/{task_id}/deductions/{deduction_id}", response_model=DeductionOut, summary="修改其他扣减")
+def edit_task_deduction(
+    task_id: int,
+    deduction_id: int,
+    subject: str = Form(...),
+    amount: str = Form(...),
+    note: str = Form(...),
+    db: Session = Depends(get_db),
+    current: CurrentUser = Depends(require_admin),
+):
+    row = db.get(AssessmentDeduction, deduction_id)
+    if row is None or row.is_deleted or row.assess_id != task_id:
+        raise HTTPException(status_code=404, detail="扣减明细不存在")
+    try:
+        updated = update_deduction(
+            db, row, subject=subject, amount=_parse_amount(amount),
+            note=note, operator=current.username,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    log_action(db, operator=current.username, object_type="assessment", object_id=task_id,
+               action="修改其他扣减", detail={"deduction_id": row.id, "amount": str(row.amount)})
+    return _deduction_out(db, updated)
+
+
+@router.delete("/tasks/{task_id}/deductions/{deduction_id}", status_code=204, summary="删除其他扣减")
+def remove_task_deduction(
+    task_id: int,
+    deduction_id: int,
+    db: Session = Depends(get_db),
+    current: CurrentUser = Depends(require_admin),
+):
+    row = db.get(AssessmentDeduction, deduction_id)
+    if row is None or row.is_deleted or row.assess_id != task_id:
+        raise HTTPException(status_code=404, detail="扣减明细不存在")
+    try:
+        delete_deduction(db, row, current.username)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    log_action(db, operator=current.username, object_type="assessment", object_id=task_id,
+               action="删除其他扣减", detail={"deduction_id": deduction_id})
+    return Response(status_code=204)
+
+
+def _evidence_for_task(db: Session, task_id: int) -> dict:
+    task = _active_task(db, task_id)
+    snapshot = document_snapshot(db)
+    return build_evidence_data(
+        db, task,
+        str(snapshot["project_name"]),
+        str(snapshot["service_unit"]),
+    )
+
+
+@router.get("/tasks/{task_id}/evidence", summary="考核依据附件内容")
+def task_evidence(task_id: int, db: Session = Depends(get_db)):
+    return _evidence_for_task(db, task_id)
+
+
+@router.get("/tasks/{task_id}/evidence/export/xlsx", summary="导出考核依据附件 Excel")
+def task_evidence_xlsx(task_id: int, db: Session = Depends(get_db)):
+    data = _evidence_for_task(db, task_id)
+    display_name = f"{data['month']}_考核依据附件_任务{task_id}.xlsx"
+    return Response(
+        content=build_evidence_xlsx(data),
+        media_type=XLSX_MEDIA_TYPE,
+        headers={"Content-Disposition": (
+            f"attachment; filename=\"evidence_{task_id}.xlsx\"; "
+            f"filename*=UTF-8''{quote(display_name)}"
+        )},
+    )
 
 
 @router.get("/tasks/{task_id}/progress", response_model=TaskProgressOut, summary="三轮测温录入进度")

@@ -41,22 +41,28 @@ def _service_period(task: dict[str, Any]) -> str:
 
 def _append_title(ws, title: str, data: dict[str, Any]) -> None:
     ws.merge_cells("A1:B1")
-    ws["A1"] = "温度监测管理平台"
-    ws["A1"].font = Font(name="微软雅黑", size=11, color=_MUTED)
+    ws["A1"] = f"项目名称：{_text(data.get('project_name'))}"
+    ws["A1"].font = Font(name="微软雅黑", size=10, color=_MUTED)
     ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
     ws.row_dimensions[1].height = 22
 
     ws.merge_cells("A2:B2")
-    ws["A2"] = title
-    ws["A2"].font = Font(name="微软雅黑", size=22, bold=True, color=_INK)
-    ws["A2"].alignment = Alignment(horizontal="center", vertical="center")
-    ws.row_dimensions[2].height = 38
+    ws["A2"] = f"服务单位：{_text(data.get('service_unit'))}"
+    ws["A2"].font = Font(name="微软雅黑", size=10, color=_MUTED)
+    ws["A2"].alignment = Alignment(horizontal="left", vertical="center")
+    ws.row_dimensions[2].height = 22
 
     ws.merge_cells("A3:B3")
-    ws["A3"] = f"{_text(data.get('month'))} · 单据编号 {_text(data.get('id'))}"
-    ws["A3"].font = Font(name="微软雅黑", size=10, color=_MUTED)
+    ws["A3"] = title
+    ws["A3"].font = Font(name="微软雅黑", size=22, bold=True, color=_INK)
     ws["A3"].alignment = Alignment(horizontal="center", vertical="center")
-    ws.row_dimensions[3].height = 22
+    ws.row_dimensions[3].height = 38
+
+    ws.merge_cells("A4:B4")
+    ws["A4"] = f"{_text(data.get('month'))} · 单据编号 {_text(data.get('id'))}"
+    ws["A4"].font = Font(name="微软雅黑", size=10, color=_MUTED)
+    ws["A4"].alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[4].height = 22
 
 
 def _append_section(ws, row: int, title: str) -> int:
@@ -131,7 +137,7 @@ def build_settlement_xlsx(data: dict[str, Any], kind: str) -> bytes:
     wb.properties.title = f"{data.get('month', '')}{title}"
 
     _append_title(ws, title, data)
-    row = 5
+    row = 6
     row = _append_section(ws, row, "一、单据信息")
     row = _append_detail(ws, row, "结算月份", _text(data.get("month")))
     row = _append_detail(ws, row, "单据编号", data.get("id"))
@@ -176,7 +182,7 @@ def build_settlement_xlsx(data: dict[str, Any], kind: str) -> bytes:
     ws.cell(row=row, column=1).alignment = Alignment(horizontal="left", vertical="center")
     ws.row_dimensions[row].height = 22
 
-    ws.freeze_panes = "A5"
+    ws.freeze_panes = "A7"
     ws.print_area = f"A1:B{row}"
     ws.print_options.horizontalCentered = True
     ws.page_setup.orientation = "portrait"

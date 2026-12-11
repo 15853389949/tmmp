@@ -1,5 +1,5 @@
 <template>
-  <div>
+  <div class="settlement-page">
     <div class="page-head">
       <div>
         <h1>结算管理</h1>
@@ -142,12 +142,33 @@
         <div v-if="!powerList.length" class="empty">暂无电费结算单</div>
       </div>
     </div>
+    <Teleport to="body">
+      <div v-if="changeTarget" class="change-backdrop" @click.self="cancelChange">
+        <section ref="changeDialogRef" class="change-dialog" role="dialog" aria-modal="true" aria-labelledby="change-title" @keydown="onChangeKeydown">
+          <header class="change-head">
+            <h3 id="change-title">申请受控变更 · {{ changeTarget.settlement.month }}</h3>
+            <button class="icon-btn" aria-label="关闭变更申请" @click="cancelChange">×</button>
+          </header>
+          <div class="change-body">
+            <p class="muted small">变更会将结算单退回待确认；服务费结算单关联的考核任务会退回进行中。原金额、变更原因和前后数据将留痕。</p>
+            <form id="change-form" @submit.prevent="submitChange">
+              <label for="change-reason">变更原因（必填，写入审计）</label>
+              <input id="change-reason" ref="changeReasonField" v-model="changeReason" required maxlength="500" autocomplete="off" />
+            </form>
+          </div>
+          <footer class="change-actions">
+            <button class="btn" type="button" @click="cancelChange">取消</button>
+            <button class="btn danger" type="submit" form="change-form" :disabled="changing">{{ changing ? '提交中…' : '确认申请变更' }}</button>
+          </footer>
+        </section>
+      </div>
+    </Teleport>
     <SettlementDetailDialog :kind="detailKind" :data="detailData" @close="closeDetail" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { calculationApi, settlementsApi } from '@/api'
 import { attachmentsApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
@@ -188,6 +209,12 @@ const serviceSignFileId = ref<number | null>(null)
 const powerSignFileId = ref<number | null>(null)
 const detailKind = ref<'service' | 'power'>('service')
 const detailData = ref<SettlementDetailData | null>(null)
+const changeTarget = ref<{ kind: 'service' | 'power'; settlement: Settle } | null>(null)
+const changeReason = ref('')
+const changing = ref(false)
+const changeDialogRef = ref<HTMLElement | null>(null)
+const changeReasonField = ref<HTMLInputElement | null>(null)
+let changePreviousOverflow = ''
 
 function openDetail(kind: 'service' | 'power', data: Settle) {
   detailKind.value = kind
@@ -226,6 +253,9 @@ function transitionActions(selected: Settle | null): ToolbarAction[] {
   }
   if (selected.status === '已确认' && (auth.isPartyA || auth.isAdmin)) {
     actions.push({ key: 'lock', label: '锁定', variant: 'primary' })
+  }
+  if (selected.status === '已锁定' && auth.isAdmin) {
+    actions.push({ key: 'change', label: '申请变更', variant: 'danger' })
   }
   return actions
 }
@@ -295,6 +325,11 @@ async function onGenPower() {
 }
 
 async function onTransition(kind: 'service' | 'power', s: Settle, action: string, signFileId: number | null) {
+  if (action === 'change') {
+    changeTarget.value = { kind, settlement: s }
+    changeReason.value = ''
+    return
+  }
   try {
     const api = kind === 'service' ? settlementsApi.transitionService : settlementsApi.transitionPower
     const { data } = await api(s.id, { action, sign_file_id: action === 'lock' ? (signFileId ?? s.sign_file_id ?? undefined) : undefined })
@@ -310,6 +345,62 @@ async function onTransition(kind: 'service' | 'power', s: Settle, action: string
   }
 }
 
+function cancelChange() {
+  changeTarget.value = null
+}
+
+function onChangeKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    cancelChange()
+    return
+  }
+  if (e.key !== 'Tab') return
+  const nodes = changeDialogRef.value?.querySelectorAll<HTMLElement>('button, input, [tabindex="0"]')
+  if (!nodes?.length) return
+  const first = nodes[0]
+  const last = nodes[nodes.length - 1]
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault()
+    last.focus()
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault()
+    first.focus()
+  }
+}
+
+watch(changeTarget, async (target) => {
+  if (target) {
+    changePreviousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    await nextTick()
+    changeReasonField.value?.focus()
+  } else {
+    document.body.style.overflow = changePreviousOverflow
+  }
+})
+
+onUnmounted(() => {
+  document.body.style.overflow = changePreviousOverflow
+})
+
+async function submitChange() {
+  if (!changeTarget.value || changing.value) return
+  changing.value = true
+  try {
+    const { kind, settlement } = changeTarget.value
+    const api = kind === 'service' ? settlementsApi.changeUnlockService : settlementsApi.changeUnlockPower
+    await api(settlement.id, changeReason.value.trim())
+    toast.success('已申请变更，结算单退回待确认')
+    changeTarget.value = null
+    await load()
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '申请变更失败')
+  } finally {
+    changing.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -318,4 +409,24 @@ onMounted(load)
 .tab { padding: 8px 16px; border: 0; background: none; cursor: pointer; color: var(--ink-2); font-weight: 600; border-bottom: 2px solid transparent; }
 .tab.active { color: var(--primary); border-bottom-color: var(--primary); }
 .small-btn { padding: 4px 10px; min-height: 28px; font-size: var(--fs-xs); }
+.btn.danger { color: #b91c1c; border-color: #fecaca; }
+.change-backdrop { position: fixed; inset: 0; z-index: 160; display: grid; place-items: center; padding: 24px; background: rgba(28,25,23,.5); }
+.change-dialog { width: min(520px, 100%); background: var(--card); border-radius: 12px; box-shadow: var(--shadow-toast); overflow: hidden; }
+.change-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 24px; border-bottom: 1px solid var(--line); }
+.change-head h3 { margin: 0; font-size: var(--fs-lg); }
+.icon-btn { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink-2); cursor: pointer; font-size: 20px; line-height: 1; }
+.change-body { padding: 20px 24px; }
+.change-body p { margin: 0 0 16px; line-height: 1.6; }
+.change-body label { display: block; margin-bottom: 6px; font-size: var(--fs-sm); font-weight: 600; }
+.change-body input { width: 100%; }
+.change-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 24px; border-top: 1px solid var(--line); }
+.settlement-page { min-width: 0; overflow: visible; }
+.settlement-page .page-head { flex-wrap: wrap; gap: 10px; }
+.settlement-page .table-wrap { overflow-x: auto; }
+.settlement-page table.tbl { min-width: 760px; }
+@media (max-width: 680px) {
+  .change-backdrop { padding: 0; }
+  .change-dialog { width: 100%; max-height: 100vh; border-radius: 0; }
+  .settlement-page table.tbl { min-width: 680px; }
+}
 </style>

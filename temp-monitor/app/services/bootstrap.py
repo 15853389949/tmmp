@@ -6,7 +6,7 @@ from datetime import date
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.core.rules import UserRole
+from app.core.rules import DEFAULT_PROJECT_NAME, DEFAULT_SERVICE_UNIT, UserRole
 from app.core.security import hash_password
 from app.models import MonitorMapping, SysConfig, User
 
@@ -63,6 +63,8 @@ def ensure_defaults(db: Session) -> None:
     _ensure_user(db, "party_a", UserRole.PARTY_A.value, "甲方（偏业务办理）", settings.init_party_a_password)
 
     defaults = {
+        "project_name": DEFAULT_PROJECT_NAME,
+        "service_unit": DEFAULT_SERVICE_UNIT,
         "base_service_fee": "205000.00",
         "loss_rate": "0.06",
         "invoice_tax_rate": "0.09",

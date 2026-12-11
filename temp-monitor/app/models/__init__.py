@@ -2,6 +2,7 @@
 from .base import Base, CommonMixin
 from .entities import (
     Assessment,
+    AssessmentDeduction,
     AssessmentItem,
     Attachment,
     AuditLog,
@@ -13,6 +14,7 @@ from .entities import (
     PowerSettlement,
     Reading,
     ServiceSettlement,
+    SettlementChange,
     SysConfig,
     User,
 )
@@ -25,8 +27,10 @@ __all__ = [
     "Reading",
     "Assessment",
     "AssessmentItem",
+    "AssessmentDeduction",
     "ServiceSettlement",
     "PowerSettlement",
+    "SettlementChange",
     "SysConfig",
     "AuditLog",
     "Attachment",

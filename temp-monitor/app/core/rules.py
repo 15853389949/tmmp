@@ -28,6 +28,10 @@ class UserRole(str, Enum):
     PARTY_A = "party_a"   # 甲方（用能方）：考核确认、结算审核、查询（偏业务办理）
 
 
+DEFAULT_PROJECT_NAME = "淄博商厦总店冷热联供能源托管技术服务项目"
+DEFAULT_SERVICE_UNIT = "山东泰和热力股份有限公司"
+
+
 @dataclass(frozen=True)
 class SeasonStandard:
     """供能季标准：营业时段 + 达标温度（单边界）

@@ -8,6 +8,7 @@ from app.api.v1.assessments import router as assessments_router
 from app.api.v1.attachments import router as attachments_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.calculation import router as calculation_router
+from app.api.v1.config import router as config_router
 from app.api.v1.points import router as points_router
 from app.api.v1.readings import router as readings_router
 from app.api.v1.reports import router as reports_router
@@ -17,6 +18,7 @@ routers = [
     (auth_router, "/auth", "本地账号"),
     (points_router, "/points", "测点档案"),
     (calculation_router, "/calculation", "规则计算"),
+    (config_router, "/config", "系统参数"),
     (assessments_router, "/assessments", "月度考核"),
     (readings_router, "/readings", "测温录入"),
     (settlements_router, "/settlements", "结算单"),

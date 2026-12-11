@@ -15,6 +15,7 @@ from .api.v1.assessments import router as assessments_router
 from .api.v1.attachments import router as attachments_router
 from .api.v1.auth import router as auth_router
 from .api.v1.calculation import router as calculation_router
+from .api.v1.config import router as config_router
 from .api.v1.monitoring import router as monitoring_router
 from .api.v1.points import router as points_router
 from .api.v1.readings import router as readings_router
@@ -47,6 +48,9 @@ app.include_router(auth_router, prefix=f"{settings.api_prefix}/auth", tags=["本
 app.include_router(points_router, prefix=f"{settings.api_prefix}/points", tags=["测点档案"])
 app.include_router(
     calculation_router, prefix=f"{settings.api_prefix}/calculation", tags=["规则计算"]
+)
+app.include_router(
+    config_router, prefix=f"{settings.api_prefix}/config", tags=["系统参数"]
 )
 app.include_router(
     assessments_router, prefix=f"{settings.api_prefix}/assessments", tags=["月度考核"]

@@ -54,6 +54,32 @@ export const assessmentsApi = {
     http.post(`/assessments/tasks/${id}/lock`, { sign_file_id: signFileId ?? null }),
   unseal: (id: number, reason: string) =>
     http.post(`/assessments/tasks/${id}/unseal`, { reason }),
+  deductions: (id: number) => http.get(`/assessments/tasks/${id}/deductions`),
+  deductionSummary: (id: number) => http.get(`/assessments/tasks/${id}/deductions/summary`),
+  addDeduction: (id: number, payload: { subject: string; amount: string; note: string; file: File }) => {
+    const form = new FormData()
+    form.append('subject', payload.subject)
+    form.append('amount', payload.amount)
+    form.append('note', payload.note)
+    form.append('file', payload.file)
+    return http.post(`/assessments/tasks/${id}/deductions`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
+  updateDeduction: (id: number, deductionId: number, payload: { subject: string; amount: string; note: string }) => {
+    const form = new FormData()
+    form.append('subject', payload.subject)
+    form.append('amount', payload.amount)
+    form.append('note', payload.note)
+    return http.put(`/assessments/tasks/${id}/deductions/${deductionId}`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
+  removeDeduction: (id: number, deductionId: number) =>
+    http.delete(`/assessments/tasks/${id}/deductions/${deductionId}`),
+  evidence: (id: number) => http.get(`/assessments/tasks/${id}/evidence`),
+  exportEvidence: (id: number) =>
+    http.get<Blob>(`/assessments/tasks/${id}/evidence/export/xlsx`, { responseType: 'blob' }),
 }
 
 export const calculationApi = {
@@ -92,6 +118,20 @@ export const settlementsApi = {
     http.get<Blob>(`/settlements/service/${id}/export/xlsx`, { responseType: 'blob' }),
   exportPowerExcel: (id: number) =>
     http.get<Blob>(`/settlements/power/${id}/export/xlsx`, { responseType: 'blob' }),
+  serviceEvidence: (id: number) => http.get(`/settlements/service/${id}/evidence`),
+  exportServiceEvidence: (id: number) =>
+    http.get<Blob>(`/settlements/service/${id}/evidence/export/xlsx`, { responseType: 'blob' }),
+  changeUnlockService: (id: number, reason: string) =>
+    http.post(`/settlements/service/${id}/change/unlock`, { reason }),
+  changeUnlockPower: (id: number, reason: string) =>
+    http.post(`/settlements/power/${id}/change/unlock`, { reason }),
+  serviceChanges: (id: number) => http.get(`/settlements/service/${id}/changes`),
+}
+
+export const configApi = {
+  document: () => http.get('/config/document'),
+  update: (key: string, value: string, remark?: string) =>
+    http.put(`/config/document/${key}`, { value, remark }),
 }
 
 export const reportsApi = {

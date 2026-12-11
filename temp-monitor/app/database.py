@@ -41,18 +41,39 @@ def _ensure_columns() -> None:
     if not settings.database_url.startswith("sqlite"):
         return
     inspector = inspect(engine)
-    table = "biz_assessment"
-    if table not in inspector.get_table_names():
-        return
-    existing = {c["name"] for c in inspector.get_columns(table)}
-    additions = [
-        ("service_start", "DATE"),
-        ("service_end", "DATE"),
-    ]
+    tables = set(inspector.get_table_names())
+    additions_by_table = {
+        "biz_assessment": [
+            ("service_start", "DATE"),
+            ("service_end", "DATE"),
+        ],
+        "biz_service_settlement": [
+            ("project_name", "VARCHAR(200)"),
+            ("service_unit", "VARCHAR(200)"),
+            ("config_version_no", "INTEGER"),
+        ],
+    }
     with engine.begin() as conn:
-        for name, coltype in additions:
-            if name not in existing:
-                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {coltype}"))
+        for table, additions in additions_by_table.items():
+            if table not in tables:
+                continue
+            existing = {c["name"] for c in inspector.get_columns(table)}
+            for name, coltype in additions:
+                if name not in existing:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {coltype}"))
+
+        # 存量结算单补齐参数快照，不改动金额和状态。
+        if "biz_service_settlement" in tables:
+            from .core.rules import DEFAULT_PROJECT_NAME, DEFAULT_SERVICE_UNIT
+
+            conn.execute(
+                text(
+                    "UPDATE biz_service_settlement SET project_name = :project, "
+                    "service_unit = :unit, config_version_no = 1 "
+                    "WHERE project_name IS NULL OR service_unit IS NULL"
+                ),
+                {"project": DEFAULT_PROJECT_NAME, "unit": DEFAULT_SERVICE_UNIT},
+            )
 
 
 def init_db() -> None:

@@ -83,6 +83,7 @@
 * { box-sizing: border-box; }
 
 html, body, #app { height: 100%; margin: 0; }
+html, body, #app { overflow: hidden; }
 
 body {
   font-family: var(--font-sans);
@@ -99,10 +100,13 @@ a { color: var(--primary); text-decoration: none; }
 /* 结算单打印：只输出单据本体，隐藏应用框架与操作按钮。 */
 @media print {
   @page { size: A4; margin: 14mm; }
-  html, body, #app { height: auto !important; background: #fff !important; }
+  @page evidence { size: A4 landscape; margin: 10mm; }
+  html, body, #app { height: auto !important; overflow: visible !important; background: #fff !important; }
+  .layout, .main { height: auto !important; overflow: visible !important; }
   body * { visibility: hidden !important; }
   .print-sheet, .print-sheet * { visibility: visible !important; }
-  .settlement-backdrop, .settlement-dialog, .dialog-body {
+  .evidence-print { page: evidence; }
+  .settlement-backdrop, .settlement-dialog, .evidence-backdrop, .evidence-dialog, .dialog-body {
     position: static !important;
     display: block !important;
     width: 100% !important;
@@ -208,12 +212,21 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 .demo-hint { margin-top: 28px; padding-top: 20px; border-top: 1px dashed var(--line); color: var(--ink-3); font-size: 12px; line-height: 1.7; }
 
 /* ---------- 主布局 ---------- */
-.layout { display: flex; min-height: 100%; }
+.layout { display: flex; height: 100vh; height: 100dvh; overflow: hidden; }
 .sidebar {
   width: 232px; flex: none; background: var(--sidebar);
   color: var(--on-dark-2); display: flex; flex-direction: column;
   position: sticky; top: 0; height: 100vh;
+  transition: width .18s ease;
 }
+.layout.sidebar-collapsed .sidebar { width: 64px; }
+.layout.sidebar-collapsed .sidebar .brand { justify-content: center; padding: 0; }
+.layout.sidebar-collapsed .sidebar .brand > span:last-child,
+.layout.sidebar-collapsed .sidebar a.nav-item span,
+.layout.sidebar-collapsed .sidebar .nav-group,
+.layout.sidebar-collapsed .sidebar .side-foot { display: none; }
+.layout.sidebar-collapsed .sidebar a.nav-item { justify-content: center; padding: 10px 0; }
+.layout.sidebar-collapsed .sidebar nav { padding: 14px 8px; }
 .sidebar .brand {
   height: 64px; display: flex; align-items: center; gap: 10px;
   padding: 0 20px; border-bottom: 1px solid var(--on-dark-line);
@@ -235,15 +248,29 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 .sidebar a.nav-item:hover { background: var(--on-dark-hover); color: var(--on-dark); }
 .sidebar a.nav-item.active { background: var(--primary); color: var(--on-dark); }
 .sidebar a.nav-item .ico { width: 18px; height: 18px; flex: none; opacity: .9; }
-.sidebar .side-foot { padding: 16px 20px; border-top: 1px solid var(--on-dark-line); font-size: 12px; color: var(--on-dark-3); }
+.sidebar .side-foot { padding: 12px 14px; border-top: 1px solid var(--on-dark-line); font-size: 12px; color: var(--on-dark-3); }
+.sidebar .side-toggle { width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--on-dark-line); border-radius: var(--radius-md); background: transparent; color: var(--on-dark-2); cursor: pointer; }
+.sidebar .side-toggle:hover { background: var(--on-dark-hover); color: var(--on-dark); }
+.sidebar .side-toggle svg { width: 16px; height: 16px; flex: none; }
+.layout.sidebar-collapsed .sidebar .side-foot { display: block; padding: 10px 8px; }
+.layout.sidebar-collapsed .sidebar .side-foot > span { display: none; }
+.layout.sidebar-collapsed .sidebar .side-toggle { padding: 8px 0; }
 
-.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.main { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 .topbar {
   height: 64px; flex: none; background: var(--card); border-bottom: 1px solid var(--line);
   display: flex; align-items: center; justify-content: space-between; padding: 0 26px;
   position: sticky; top: 0; z-index: 10;
 }
-.topbar .crumb { color: var(--ink-2); font-weight: 600; font-size: 15px; }
+.topbar-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.sidebar-toggle {
+  width: 32px; height: 32px; display: grid; place-items: center; flex: none;
+  border: 1px solid var(--line); border-radius: var(--radius-md);
+  background: var(--white); color: var(--ink-2); cursor: pointer;
+}
+.sidebar-toggle:hover { border-color: var(--primary); color: var(--primary); }
+.sidebar-toggle svg { width: 18px; height: 18px; }
+.topbar .crumb { color: var(--ink-2); font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar .right { display: flex; align-items: center; gap: 16px; }
 .topbar .role-tag {
   padding: 3px 10px; border-radius: 20px; font-size: 12px; font-weight: 600;
@@ -256,14 +283,19 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
   padding: 6px 14px; border-radius: var(--radius-md); cursor: pointer;
 }
 .topbar .logout:hover { border-color: var(--danger); color: var(--danger); }
-.content { padding: 26px; flex: 1; }
+.content { padding: 26px; flex: 1 0 auto; min-width: 0; overflow: visible; }
+/* 弹窗打开时锁定背景内容滚动，滚轮只作用于弹窗正文。 */
+body:has(.settlement-backdrop) .main,
+body:has(.evidence-backdrop) .main,
+body:has(.reason-backdrop) .main,
+body:has(.change-backdrop) .main { overflow: hidden; }
 
 /* ---------- 通用组件 ---------- */
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 20px; }
 .page-head h1 { font-size: 22px; margin: 0 0 4px; }
 .page-head p { margin: 0; color: var(--ink-3); font-size: 13px; }
 
-.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); min-width: 0; }
 .card-pad { padding: 20px 22px; }
 .card + .card { margin-top: 18px; }
 /* 台账修饰：主数据区去阴影、细线分隔，区别于表单卡片 */
@@ -297,7 +329,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
   border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-light);
 }
 .inline-form { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
-.inline-form .form-field { min-width: 150px; }
+.inline-form .form-field { min-width: min(180px, 100%); }
 
 table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 table.tbl th, table.tbl td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--line); }
@@ -312,7 +344,7 @@ table.tbl td.num { font-family: var(--font-num); font-variant-numeric: tabular-n
 /* 平台参考列：浅色标注，区别于人工测温正式数据 */
 table.tbl .ref-col { color: var(--ink-3); background: var(--ref-bg); font-style: italic; }
 table.tbl tbody tr.row-active .ref-col { background: var(--ref-bg-active); }
-.table-wrap { overflow-x: auto; }
+.table-wrap { overflow-x: auto; max-width: 100%; }
 
 .tag { display: inline-block; padding: 2px 9px; border-radius: 20px; font-size: 12px; font-weight: 600; }
 .tag.ok { background: var(--success-light); color: var(--success); }
@@ -369,7 +401,6 @@ table.tbl tbody tr.row-active .ref-col { background: var(--ref-bg-active); }
 @media (max-width: 900px) {
   .login-page { grid-template-columns: 1fr; }
   .login-hero { display: none; }
-  .sidebar { width: 64px; }
-  .sidebar .brand span, .sidebar a.nav-item span, .sidebar .nav-group, .sidebar .side-foot { display: none; }
-  .sidebar a.nav-item { justify-content: center; }
+  .content { padding: 18px; }
+  .topbar { padding: 0 18px; }
 }
