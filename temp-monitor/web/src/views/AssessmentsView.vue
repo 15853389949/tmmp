@@ -182,8 +182,12 @@
     <AssessmentEvidencePreview
       :data="evidencePreview"
       :exporting="evidenceExporting"
+      :exporting-pdf="evidenceExportingPdf"
+      :exporting-docx="evidenceExportingDocx"
       @close="evidencePreview = null"
       @export="exportEvidenceFile"
+      @export-pdf="exportEvidenceFormat('pdf')"
+      @export-docx="exportEvidenceFormat('docx')"
     />
   </div>
 </template>
@@ -239,6 +243,8 @@ const savingDeduction = ref(false)
 const deductionError = ref('')
 const evidencePreview = ref<EvidenceData | null>(null)
 const evidenceExporting = ref(false)
+const evidenceExportingPdf = ref(false)
+const evidenceExportingDocx = ref(false)
 const toast = useToastStore()
 const confirm = useConfirmStore()
 const selectedTask = computed(() => tasks.value.find((t) => t.id === selectedId.value) ?? null)
@@ -402,6 +408,34 @@ async function exportEvidenceFile() {
     toast.error(e instanceof Error ? e.message : '导出失败')
   } finally {
     evidenceExporting.value = false
+  }
+}
+
+async function exportEvidenceFormat(fmt: 'pdf' | 'docx') {
+  if (!evidencePreview.value) return
+  const busy = fmt === 'pdf' ? evidenceExportingPdf : evidenceExportingDocx
+  if (busy.value) return
+  busy.value = true
+  try {
+    const taskId = evidencePreview.value.task_id
+    const month = evidencePreview.value.month
+    const request = fmt === 'pdf'
+      ? assessmentsApi.exportEvidencePdf(taskId)
+      : assessmentsApi.exportEvidenceDocx(taskId)
+    const { data } = await request
+    const url = URL.createObjectURL(data)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${month}_考核表.${fmt}`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    toast.success(`考核表 ${fmt.toUpperCase()} 已导出`)
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '导出失败')
+  } finally {
+    busy.value = false
   }
 }
 

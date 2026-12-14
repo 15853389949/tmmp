@@ -68,11 +68,12 @@
         </div>
 
         <footer class="dialog-actions no-print">
-          <p>打印或导出 PDF 时仅输出上方 A4 横向考核表。</p>
+          <p>PDF 为 A4 单页；DOCX 为可编辑 Word 表格；打印仅输出上方考核表。</p>
           <div>
             <button class="btn" @click="emit('close')">关闭</button>
             <button class="btn" @click="print">打印</button>
-            <button class="btn" @click="exportPdf">导出 PDF</button>
+            <button class="btn" :disabled="exportingPdf" @click="emit('export-pdf')">{{ exportingPdf ? '导出中…' : '导出 PDF' }}</button>
+            <button class="btn" :disabled="exportingDocx" @click="emit('export-docx')">{{ exportingDocx ? '导出中…' : '导出 DOCX' }}</button>
             <button class="btn primary" :disabled="exporting" @click="emit('export')">{{ exporting ? '导出中…' : '导出 Excel' }}</button>
           </div>
         </footer>
@@ -108,8 +109,8 @@ export interface EvidenceData {
   deductions: { item_no: number; subject: string; amount: string; note: string }[]
 }
 
-const props = defineProps<{ data: EvidenceData | null; exporting?: boolean }>()
-const emit = defineEmits<{ close: []; export: [] }>()
+const props = defineProps<{ data: EvidenceData | null; exporting?: boolean; exportingPdf?: boolean; exportingDocx?: boolean }>()
+const emit = defineEmits<{ close: []; export: []; 'export-pdf': []; 'export-docx': [] }>()
 
 const dialogRef = ref<HTMLElement | null>(null)
 const closeBtn = ref<HTMLButtonElement | null>(null)
@@ -125,10 +126,6 @@ function money(value: unknown) {
 function print() {
   document.title = `${props.data?.month || ''}_考核表`
   window.print()
-}
-
-function exportPdf() {
-  print()
 }
 
 function onKeydown(e: KeyboardEvent) {

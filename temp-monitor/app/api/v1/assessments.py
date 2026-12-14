@@ -36,6 +36,13 @@ from app.services.assessment_evidence import (
 )
 from app.services.attachment import save_attachment
 from app.services.audit import log_action
+from app.services.document_export import (
+    DOCX_MEDIA_TYPE,
+    PDF_MEDIA_TYPE,
+    build_assessment_docx,
+    build_pdf,
+    render_assessment_html,
+)
 from app.services.system_config import document_snapshot
 
 router = APIRouter()
@@ -271,6 +278,34 @@ def task_evidence_xlsx(task_id: int, db: Session = Depends(get_db)):
         media_type=XLSX_MEDIA_TYPE,
         headers={"Content-Disposition": (
             f"attachment; filename=\"evidence_{task_id}.xlsx\"; "
+            f"filename*=UTF-8''{quote(display_name)}"
+        )},
+    )
+
+
+@router.get("/tasks/{task_id}/evidence/export/pdf", summary="导出考核表 PDF（A4 单页）")
+def task_evidence_pdf(task_id: int, db: Session = Depends(get_db)):
+    data = _evidence_for_task(db, task_id)
+    display_name = f"{data['month']}_考核表_任务{task_id}.pdf"
+    return Response(
+        content=build_pdf(render_assessment_html(data)),
+        media_type=PDF_MEDIA_TYPE,
+        headers={"Content-Disposition": (
+            f"attachment; filename=\"assessment_{task_id}.pdf\"; "
+            f"filename*=UTF-8''{quote(display_name)}"
+        )},
+    )
+
+
+@router.get("/tasks/{task_id}/evidence/export/docx", summary="导出考核表 DOCX")
+def task_evidence_docx(task_id: int, db: Session = Depends(get_db)):
+    data = _evidence_for_task(db, task_id)
+    display_name = f"{data['month']}_考核表_任务{task_id}.docx"
+    return Response(
+        content=build_assessment_docx(data),
+        media_type=DOCX_MEDIA_TYPE,
+        headers={"Content-Disposition": (
+            f"attachment; filename=\"assessment_{task_id}.docx\"; "
             f"filename*=UTF-8''{quote(display_name)}"
         )},
     )

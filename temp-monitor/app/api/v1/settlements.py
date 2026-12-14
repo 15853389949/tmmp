@@ -29,6 +29,16 @@ from app.services.assessment_evidence import (
 )
 from app.services.assessment import change_unlock_task
 from app.services.audit import log_action
+from app.services.document_export import (
+    DOCX_MEDIA_TYPE,
+    PDF_MEDIA_TYPE,
+    DocumentExportError,
+    build_assessment_docx,
+    build_pdf,
+    build_service_docx,
+    render_assessment_html,
+    render_service_html,
+)
 from app.services.settlement import (
     create_power_settlement,
     create_service_settlement,
@@ -353,6 +363,59 @@ def export_power_excel(
     return _export_excel(settlement_id, "power", db, current)
 
 
+def _export_service_document(
+    settlement_id: int,
+    fmt: str,
+    db: Session,
+    current: CurrentUser,
+) -> Response:
+    settlement = db.get(ServiceSettlement, settlement_id)
+    if settlement is None or settlement.is_deleted:
+        raise HTTPException(status_code=404, detail="结算单不存在")
+    data = _serialize(db, settlement, "service")
+    if fmt == "pdf":
+        try:
+            content = build_pdf(render_service_html(data))
+        except DocumentExportError as e:
+            raise HTTPException(status_code=500, detail=str(e))
+        media_type = PDF_MEDIA_TYPE
+    else:
+        content = build_service_docx(data)
+        media_type = DOCX_MEDIA_TYPE
+    display_name = f"{settlement.month}_服务费结算单_{settlement.id}.{fmt}"
+    log_action(
+        db, operator=current.username, object_type="service_settlement",
+        object_id=settlement.id, action=f"导出服务费结算单{fmt.upper()}",
+        detail={"month": settlement.month, "format": fmt},
+    )
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": (
+            f"attachment; filename=\"service_{settlement.id}.{fmt}\"; "
+            f"filename*=UTF-8''{quote(display_name)}"
+        )},
+    )
+
+
+@router.get("/service/{settlement_id}/export/pdf", summary="导出服务费结算单 PDF（A4 单页）")
+def export_service_pdf(
+    settlement_id: int,
+    db: Session = Depends(get_db),
+    current: CurrentUser = Depends(require_any_member),
+):
+    return _export_service_document(settlement_id, "pdf", db, current)
+
+
+@router.get("/service/{settlement_id}/export/docx", summary="导出服务费结算单 DOCX")
+def export_service_docx(
+    settlement_id: int,
+    db: Session = Depends(get_db),
+    current: CurrentUser = Depends(require_any_member),
+):
+    return _export_service_document(settlement_id, "docx", db, current)
+
+
 def _service_evidence(db: Session, settlement_id: int) -> dict:
     settlement = db.get(ServiceSettlement, settlement_id)
     if settlement is None or settlement.is_deleted:
@@ -381,6 +444,38 @@ def service_evidence_xlsx(settlement_id: int, db: Session = Depends(get_db)):
         media_type=EVIDENCE_XLSX_MEDIA_TYPE,
         headers={"Content-Disposition": (
             f"attachment; filename=\"evidence_{settlement_id}.xlsx\"; "
+            f"filename*=UTF-8''{quote(display_name)}"
+        )},
+    )
+
+
+@router.get("/service/{settlement_id}/evidence/export/pdf", summary="导出结算单关联考核表 PDF（A4 单页）")
+def service_evidence_pdf(settlement_id: int, db: Session = Depends(get_db)):
+    data = _service_evidence(db, settlement_id)
+    display_name = f"{data['month']}_考核表_结算单{settlement_id}.pdf"
+    try:
+        content = build_pdf(render_assessment_html(data))
+    except DocumentExportError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    return Response(
+        content=content,
+        media_type=PDF_MEDIA_TYPE,
+        headers={"Content-Disposition": (
+            f"attachment; filename=\"assessment_{settlement_id}.pdf\"; "
+            f"filename*=UTF-8''{quote(display_name)}"
+        )},
+    )
+
+
+@router.get("/service/{settlement_id}/evidence/export/docx", summary="导出结算单关联考核表 DOCX")
+def service_evidence_docx(settlement_id: int, db: Session = Depends(get_db)):
+    data = _service_evidence(db, settlement_id)
+    display_name = f"{data['month']}_考核表_结算单{settlement_id}.docx"
+    return Response(
+        content=build_assessment_docx(data),
+        media_type=DOCX_MEDIA_TYPE,
+        headers={"Content-Disposition": (
+            f"attachment; filename=\"assessment_{settlement_id}.docx\"; "
             f"filename*=UTF-8''{quote(display_name)}"
         )},
     )

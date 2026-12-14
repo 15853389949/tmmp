@@ -80,6 +80,10 @@ export const assessmentsApi = {
   evidence: (id: number) => http.get(`/assessments/tasks/${id}/evidence`),
   exportEvidence: (id: number) =>
     http.get<Blob>(`/assessments/tasks/${id}/evidence/export/xlsx`, { responseType: 'blob' }),
+  exportEvidencePdf: (id: number) =>
+    http.get<Blob>(`/assessments/tasks/${id}/evidence/export/pdf`, { responseType: 'blob' }),
+  exportEvidenceDocx: (id: number) =>
+    http.get<Blob>(`/assessments/tasks/${id}/evidence/export/docx`, { responseType: 'blob' }),
 }
 
 export const calculationApi = {
@@ -116,11 +120,19 @@ export const settlementsApi = {
   serviceSummary: (id: number) => http.get(`/settlements/service/${id}/summary`),
   exportServiceExcel: (id: number) =>
     http.get<Blob>(`/settlements/service/${id}/export/xlsx`, { responseType: 'blob' }),
+  exportServicePdf: (id: number) =>
+    http.get<Blob>(`/settlements/service/${id}/export/pdf`, { responseType: 'blob' }),
+  exportServiceDocx: (id: number) =>
+    http.get<Blob>(`/settlements/service/${id}/export/docx`, { responseType: 'blob' }),
   exportPowerExcel: (id: number) =>
     http.get<Blob>(`/settlements/power/${id}/export/xlsx`, { responseType: 'blob' }),
   serviceEvidence: (id: number) => http.get(`/settlements/service/${id}/evidence`),
   exportServiceEvidence: (id: number) =>
     http.get<Blob>(`/settlements/service/${id}/evidence/export/xlsx`, { responseType: 'blob' }),
+  exportServiceEvidencePdf: (id: number) =>
+    http.get<Blob>(`/settlements/service/${id}/evidence/export/pdf`, { responseType: 'blob' }),
+  exportServiceEvidenceDocx: (id: number) =>
+    http.get<Blob>(`/settlements/service/${id}/evidence/export/docx`, { responseType: 'blob' }),
   changeUnlockService: (id: number, reason: string) =>
     http.post(`/settlements/service/${id}/change/unlock`, { reason }),
   changeUnlockPower: (id: number, reason: string) =>

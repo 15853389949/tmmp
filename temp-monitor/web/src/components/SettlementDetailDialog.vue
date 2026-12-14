@@ -22,8 +22,12 @@
             v-if="evidence"
             :data="evidence"
             :exporting="exportingEvidence"
+            :exporting-pdf="exportingEvidencePdf"
+            :exporting-docx="exportingEvidenceDocx"
             @close="evidence = null"
             @export="exportEvidence"
+            @export-pdf="exportEvidenceFormat('pdf')"
+            @export-docx="exportEvidenceFormat('docx')"
           />
 
           <article v-if="!evidence" class="print-sheet">
@@ -89,11 +93,12 @@
         </div>
 
         <footer class="dialog-actions no-print">
-          <p>PDF 通过打印对话框“另存为 PDF”保存；Excel 导出为可编辑工作簿。</p>
+          <p>{{ kind === 'service' ? 'PDF 为 A4 单页；DOCX 为可编辑 Word 表格。' : '电费单暂保留浏览器打印/另存为 PDF。' }}</p>
           <div>
             <button class="btn" @click="emit('close')">关闭</button>
             <button class="btn" @click="print">打印</button>
-            <button class="btn" @click="exportPdf">导出 PDF</button>
+            <button class="btn" :disabled="kind === 'service' && exportingPdf" @click="exportPdf">{{ kind === 'service' && exportingPdf ? '导出中…' : '导出 PDF' }}</button>
+            <button v-if="kind === 'service'" class="btn" :disabled="exportingDocx" @click="exportDocx">{{ exportingDocx ? '导出中…' : '导出 DOCX' }}</button>
             <button class="btn" v-if="kind === 'service'" :disabled="loadingEvidence" @click="openEvidence">{{ loadingEvidence ? '加载中…' : '查看考核依据' }}</button>
             <button class="btn primary" :disabled="exporting" @click="exportExcel">{{ exporting ? '导出中…' : '导出 Excel' }}</button>
           </div>
@@ -142,8 +147,12 @@ const emit = defineEmits<{ close: [] }>()
 const dialogRef = ref<HTMLElement | null>(null)
 const closeBtn = ref<HTMLButtonElement | null>(null)
 const exporting = ref(false)
+const exportingPdf = ref(false)
+const exportingDocx = ref(false)
 const loadingEvidence = ref(false)
 const exportingEvidence = ref(false)
+const exportingEvidencePdf = ref(false)
+const exportingEvidenceDocx = ref(false)
 const evidence = ref<EvidenceData | null>(null)
 const toast = useToastStore()
 const task = computed(() => props.data?.task)
@@ -168,9 +177,36 @@ function print() {
   document.title = `${props.data?.month || ''}${title.value}`
   window.print()
 }
-function exportPdf() {
-  // 浏览器打印对话框的“另存为 PDF”由用户选择，避免引入额外服务端依赖。
-  print()
+async function exportPdf() {
+  if (!props.data) return
+  if (props.kind === 'power') {
+    print()
+    return
+  }
+  if (exportingPdf.value) return
+  exportingPdf.value = true
+  try {
+    const { data } = await settlementsApi.exportServicePdf(props.data.id)
+    download(data, `${props.data.month}_服务费结算单_${props.data.id}.pdf`)
+    toast.success('服务费结算单 PDF 已导出')
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : 'PDF 导出失败')
+  } finally {
+    exportingPdf.value = false
+  }
+}
+async function exportDocx() {
+  if (!props.data || props.kind !== 'service' || exportingDocx.value) return
+  exportingDocx.value = true
+  try {
+    const { data } = await settlementsApi.exportServiceDocx(props.data.id)
+    download(data, `${props.data.month}_服务费结算单_${props.data.id}.docx`)
+    toast.success('服务费结算单 DOCX 已导出')
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : 'DOCX 导出失败')
+  } finally {
+    exportingDocx.value = false
+  }
 }
 async function exportExcel() {
   if (!props.data || exporting.value) return
@@ -230,6 +266,25 @@ async function exportEvidence() {
     toast.error(err instanceof Error ? err.message : '考核表导出失败')
   } finally {
     exportingEvidence.value = false
+  }
+}
+
+async function exportEvidenceFormat(fmt: 'pdf' | 'docx') {
+  if (!props.data || exportingEvidence.value) return
+  const busy = fmt === 'pdf' ? exportingEvidencePdf : exportingEvidenceDocx
+  if (busy.value) return
+  busy.value = true
+  try {
+    const request = fmt === 'pdf'
+      ? settlementsApi.exportServiceEvidencePdf(props.data.id)
+      : settlementsApi.exportServiceEvidenceDocx(props.data.id)
+    const { data } = await request
+    download(data, `${props.data.month}_考核表_结算单${props.data.id}.${fmt}`)
+    toast.success(`考核表 ${fmt.toUpperCase()} 已导出`)
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '考核表导出失败')
+  } finally {
+    busy.value = false
   }
 }
 
