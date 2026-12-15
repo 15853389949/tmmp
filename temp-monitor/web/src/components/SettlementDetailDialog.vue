@@ -93,12 +93,12 @@
         </div>
 
         <footer class="dialog-actions no-print">
-          <p>{{ kind === 'service' ? 'PDF 为 A4 单页；DOCX 为可编辑 Word 表格。' : '电费单暂保留浏览器打印/另存为 PDF。' }}</p>
+          <p>PDF 为 A4 单页；DOCX 为可编辑 Word 表格。</p>
           <div>
             <button class="btn" @click="emit('close')">关闭</button>
             <button class="btn" @click="print">打印</button>
-            <button class="btn" :disabled="kind === 'service' && exportingPdf" @click="exportPdf">{{ kind === 'service' && exportingPdf ? '导出中…' : '导出 PDF' }}</button>
-            <button v-if="kind === 'service'" class="btn" :disabled="exportingDocx" @click="exportDocx">{{ exportingDocx ? '导出中…' : '导出 DOCX' }}</button>
+            <button class="btn" :disabled="exportingPdf" @click="exportPdf">{{ exportingPdf ? '导出中…' : '导出 PDF' }}</button>
+            <button class="btn" :disabled="exportingDocx" @click="exportDocx">{{ exportingDocx ? '导出中…' : '导出 DOCX' }}</button>
             <button class="btn" v-if="kind === 'service'" :disabled="loadingEvidence" @click="openEvidence">{{ loadingEvidence ? '加载中…' : '查看考核依据' }}</button>
             <button class="btn primary" :disabled="exporting" @click="exportExcel">{{ exporting ? '导出中…' : '导出 Excel' }}</button>
           </div>
@@ -178,17 +178,15 @@ function print() {
   window.print()
 }
 async function exportPdf() {
-  if (!props.data) return
-  if (props.kind === 'power') {
-    print()
-    return
-  }
-  if (exportingPdf.value) return
+  if (!props.data || exportingPdf.value) return
   exportingPdf.value = true
   try {
-    const { data } = await settlementsApi.exportServicePdf(props.data.id)
-    download(data, `${props.data.month}_服务费结算单_${props.data.id}.pdf`)
-    toast.success('服务费结算单 PDF 已导出')
+    const request = props.kind === 'service'
+      ? settlementsApi.exportServicePdf(props.data.id)
+      : settlementsApi.exportPowerPdf(props.data.id)
+    const { data } = await request
+    download(data, `${props.data.month}_${title.value}_${props.data.id}.pdf`)
+    toast.success(`${title.value} PDF 已导出`)
   } catch (err) {
     toast.error(err instanceof Error ? err.message : 'PDF 导出失败')
   } finally {
@@ -196,12 +194,15 @@ async function exportPdf() {
   }
 }
 async function exportDocx() {
-  if (!props.data || props.kind !== 'service' || exportingDocx.value) return
+  if (!props.data || exportingDocx.value) return
   exportingDocx.value = true
   try {
-    const { data } = await settlementsApi.exportServiceDocx(props.data.id)
-    download(data, `${props.data.month}_服务费结算单_${props.data.id}.docx`)
-    toast.success('服务费结算单 DOCX 已导出')
+    const request = props.kind === 'service'
+      ? settlementsApi.exportServiceDocx(props.data.id)
+      : settlementsApi.exportPowerDocx(props.data.id)
+    const { data } = await request
+    download(data, `${props.data.month}_${title.value}_${props.data.id}.docx`)
+    toast.success(`${title.value} DOCX 已导出`)
   } catch (err) {
     toast.error(err instanceof Error ? err.message : 'DOCX 导出失败')
   } finally {

@@ -562,7 +562,13 @@ def create_sheet_from_captures(
     db.add(sheet)
     db.flush()
 
-    for capture, slot_time in sorted(zip(captures, slot_times), key=lambda item: item[1]):
+    # 必须按同一条记录的 requested_time 同时排序记录与其时点。
+    # 若仅对 slot_times 排序，而 captures 仍按提交顺序排列，会把不同批次配错时间，
+    # 导致完整数据被误报为“缺少测点 T01”。
+    for capture, slot_time in sorted(
+        ((capture, capture.requested_time.replace(microsecond=0)) for capture in captures),
+        key=lambda item: item[1],
+    ):
         batch = db.get(MonitorBatch, capture.batch_id)
         slot = PlatformCheckSlot(
             sheet_id=sheet.id,

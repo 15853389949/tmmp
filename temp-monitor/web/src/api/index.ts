@@ -126,6 +126,10 @@ export const settlementsApi = {
     http.get<Blob>(`/settlements/service/${id}/export/docx`, { responseType: 'blob' }),
   exportPowerExcel: (id: number) =>
     http.get<Blob>(`/settlements/power/${id}/export/xlsx`, { responseType: 'blob' }),
+  exportPowerPdf: (id: number) =>
+    http.get<Blob>(`/settlements/power/${id}/export/pdf`, { responseType: 'blob' }),
+  exportPowerDocx: (id: number) =>
+    http.get<Blob>(`/settlements/power/${id}/export/docx`, { responseType: 'blob' }),
   serviceEvidence: (id: number) => http.get(`/settlements/service/${id}/evidence`),
   exportServiceEvidence: (id: number) =>
     http.get<Blob>(`/settlements/service/${id}/evidence/export/xlsx`, { responseType: 'blob' }),

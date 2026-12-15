@@ -1,4 +1,4 @@
-"""服务费结算单与考核表的 PDF/DOCX 导出。
+"""服务费结算单、转供电费结算单与考核表的 PDF/DOCX 导出。
 
 PDF 使用说明书附录的黄金 HTML，由本机 Edge 无头打印；DOCX 使用真实 Word
 表格与样式，保持相同设计系统。本模块只读业务数据，不修改数据库。
@@ -23,6 +23,8 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 from pypdf import PdfReader
+
+from app.core.rules import DEFAULT_PROJECT_NAME
 
 PDF_MEDIA_TYPE = "application/pdf"
 DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -178,6 +180,13 @@ table.dt tbody tr:nth-child(even){background:#fafdfc;}
 @media print{.sheet{padding-top:20mm;}table.dt th,table.dt td{padding:4px 8px;}}
 """
 
+_POWER_CSS = _ASSESSMENT_CSS + r"""
+table.dt td.total-label{background:var(--brand-light);color:var(--brand-dark);font-weight:800;}
+table.dt td.total-value{background:var(--brand-light);color:var(--brand-dark);font-weight:800;}
+.sigs{margin-top:14px;display:grid;grid-template-columns:repeat(3,1fr);gap:20px;font-size:9.5px;color:var(--muted);}
+.sigs .line{border-bottom:1px solid var(--line);min-height:30px;margin-top:4px;}
+"""
+
 _EMBLEM = """<div class="emblem"><svg viewBox="0 0 40 40" fill="none"><path d="M8 36V15L20 6L32 15V36H8Z" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><rect x="16" y="24" width="8" height="12" fill="#fff"/><rect x="11.5" y="18" width="5" height="5" fill="#fff"/><rect x="23.5" y="18" width="5" height="5" fill="#fff"/></svg></div>"""
 
 
@@ -279,6 +288,39 @@ def render_assessment_html(raw: dict[str, Any]) -> str:
 </main></body></html>"""
 
 
+def _num(value: Any, places: int = 2) -> str:
+    return f"{_dec(value):,.{places}f}"
+
+
+def _multiplier_text(value: Any) -> str:
+    number = _dec(value)
+    return str(int(number)) if number == number.to_integral_value() else format(number.normalize(), "f")
+
+
+def render_power_html(raw: dict[str, Any]) -> str:
+    data = raw
+    task = data.get("task") or {}
+    project_name = str(data.get("project_name") or DEFAULT_PROJECT_NAME)
+    service_unit = str(data.get("service_unit") or DEFAULT_SERVICE_UNIT)
+    service_period = f"{task.get('service_start') or '—'} 至 {task.get('service_end') or '—'}"
+    payable = _money(data.get("payable_amount"))
+    usage = f"{_num(data.get('power_usage'))} kWh"
+    party_b_price = f"{_num(data.get('party_b_price'), 6)} 元/kWh"
+    payable_cn = str(data.get("payable_chinese") or "")
+    return f"""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>转供电费结算单</title><style>{_POWER_CSS}</style></head><body><main class="sheet">
+{_masthead('转供电费结算单', project_name, '结 算 单 据', True)}
+<div class="info-grid"><div class="field"><span class="lbl">结算月份</span><span class="val">{_e(data.get('month'))}</span></div><div class="field"><span class="lbl">单据编号</span><span class="val">#{_e(data.get('id'))}</span></div><div class="field"><span class="lbl">服务期间</span><span class="val sm">{_e(service_period)}</span></div><div class="field"><span class="lbl">供能季</span><span class="val">{_e(task.get('season') or '—')}</span></div><div class="field"><span class="lbl">考核单位（甲方）</span><span class="val">{PARTY_A}</span></div><div class="field"><span class="lbl">服务单位（乙方）</span><span class="val sm">{_e(service_unit)}</span></div><div class="field" style="grid-column:span 2;"><span class="lbl">项目名称</span><span class="val sm">{_e(project_name)}</span></div></div>
+<div class="kpis"><div class="kpi"><div class="k-lbl">应付金额（人民币）</div><div class="k-val big">{_e(payable)}</div></div><div class="kpi"><div class="k-lbl">用电量</div><div class="k-val">{_e(usage)}</div></div><div class="kpi"><div class="k-lbl">乙方电价（含损耗）</div><div class="k-val">{_e(party_b_price)}</div></div></div>
+<div style="margin-top:14px;"><span class="sec-tab">一、单据信息</span><span class="sec-meta">单位：结算月份 / 期间 / 供能季</span></div>
+<table class="dt"><colgroup><col style="width:16%"><col style="width:34%"><col style="width:16%"><col style="width:34%"></colgroup><tbody><tr><td class="pt">结算月份</td><td class="v">{_e(data.get('month'))}</td><td class="pt">单据编号</td><td class="v">#{_e(data.get('id'))}</td></tr><tr><td class="pt">服务期间</td><td class="v">{_e(service_period)}</td><td class="pt">供能季</td><td class="v">{_e(task.get('season') or '—')}</td></tr></tbody></table>
+<div style="margin-top:14px;"><span class="sec-tab">二、转供电费明细</span><span class="sec-meta">单位：元 / kWh / 表码</span></div>
+<table class="dt"><colgroup><col style="width:18%"><col style="width:32%"><col style="width:20%"><col style="width:30%"></colgroup><tbody><tr><td class="pt">甲方电价</td><td class="v">{_e(_num(data.get('party_a_price'), 4))} 元/kWh</td><td class="pt">乙方电价（含损耗）</td><td class="v">{_e(party_b_price)}</td></tr><tr><td class="pt">损耗率</td><td class="v">{_e(_percent(data.get('loss_rate')))}</td><td class="pt">账单号</td><td class="v">{_e(data.get('bill_no') or '—')}</td></tr><tr><td class="pt">起码</td><td class="v">{_e(_num(data.get('start_reading')))}</td><td class="pt">止码</td><td class="v">{_e(_num(data.get('end_reading')))}</td></tr><tr><td class="pt">倍率</td><td class="v">{_e(_multiplier_text(data.get('multiplier')))}</td><td class="pt">用电量</td><td class="cnt">{_e(usage)}</td></tr><tr><td class="total-label">应付金额合计</td><td class="total-value" colspan="2">人民币{_e(payable_cn)}</td><td class="total-value">{_e(payable)}</td></tr></tbody></table>
+<div class="note"><b>说明：</b>1. 本单据依据电表读数与当期电价核算，转供电费按月清月结。<br>2. 乙方电价已包含损耗，用电量按（止码－起码）× 倍率计算。<br>3. 本单据由系统根据结算数据自动生成，经双方确认后生效。</div>
+<div class="sigs"><div>甲方（{PARTY_A}）经办人：<div class="line"></div></div><div>乙方（山东泰和热力）确认人：<div class="line"></div></div><div>日期：<div class="line"></div></div></div>
+<div class="foot"><div>{PARTY_A}（甲方） · {_e(service_unit)}（乙方）</div><div class="pg">第 1 页 / 共 1 页</div></div>
+</main></body></html>"""
+
+
 def _find_edge() -> Path:
     candidates = [
         os.environ.get("EDGE_PATH"),
@@ -305,6 +347,8 @@ def build_pdf(html: str) -> bytes:
         str(edge), "--headless=new", "--disable-gpu", "--disable-extensions",
         "--no-sandbox", "--disable-dev-shm-usage", "--no-first-run",
         "--no-default-browser-check", "--no-pdf-header-footer",
+        "--disable-background-networking", "--disable-component-update",
+        "--disable-sync", "--disable-default-apps", "--no-pings",
         f"--user-data-dir={profile}", f"--print-to-pdf={pdf_path}", html_path.as_uri(),
     ]
     process = subprocess.Popen(
@@ -314,28 +358,38 @@ def build_pdf(html: str) -> bytes:
         creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
     )
     content: bytes | None = None
-    # 部分环境下 Edge 无头打印启动较慢（实测 20~65s 波动），留出充足余量避免误判超时。
-    deadline = time.monotonic() + 180
+    # 部分环境下 Edge 无头打印启动较慢（实测 20~130s 波动），留出充足余量避免误判超时。
+    deadline = time.monotonic() + 240
     try:
-        while time.monotonic() < deadline:
-            if pdf_path.is_file() and pdf_path.stat().st_size > 0:
-                candidate = pdf_path.read_bytes()
-                try:
-                    if len(PdfReader(BytesIO(candidate)).pages) == 1:
-                        content = candidate
-                        break
-                except Exception:
-                    pass
+            while time.monotonic() < deadline:
+                if pdf_path.is_file() and pdf_path.stat().st_size > 0:
+                    try:
+                        candidate = pdf_path.read_bytes()
+                        if len(PdfReader(BytesIO(candidate)).pages) == 1:
+                            content = candidate
+                            break
+                    except Exception:
+                        # Edge 写完 PDF 的瞬间可能仍持有文件锁，或文件尚未写完整。
+                        pass
             # Edge 主进程可能先于渲染子进程退出，只以可解析的单页 PDF 为成功条件。
             time.sleep(0.2)
     finally:
         if process.poll() is None:
-            subprocess.run(
-                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                capture_output=True,
-                check=False,
-            )
-            process.wait(timeout=10)
+            try:
+                subprocess.run(
+                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                    capture_output=True,
+                    check=False,
+                    timeout=15,
+                )
+            except subprocess.TimeoutExpired:
+                # Windows 进程树清理本身也可能挂起，必须限制等待时间。
+                pass
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                # 进程清理失败不覆盖已成功生成的 PDF。
+                pass
         html_path.unlink(missing_ok=True)
         pdf_path.unlink(missing_ok=True)
     if content is None:
@@ -702,6 +756,95 @@ def build_service_docx(raw: dict[str, Any]) -> bytes:
     p2.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     r2 = p2.add_run(_money(data.get("payable_amount")))
     _set_run_font(r2, 14, BRAND_DARK, True)
+
+    _section_title(doc, "签署")
+    sig = doc.add_table(rows=1, cols=3)
+    _set_table_widths(sig, [6.13, 6.13, 6.14])
+    for cell, text in zip(sig.rows[0].cells, [
+        f"甲方（{PARTY_A}）经办人：", "乙方（山东泰和热力）确认人：", "日期：",
+    ]):
+        _write_cell(cell, text, size=8, color=MUTED, fill=WHITE)
+        cell.paragraphs[0].paragraph_format.space_after = Pt(22)
+        tc_pr = cell._tc.get_or_add_tcPr()
+        borders = tc_pr.first_child_found_in("w:tcBorders")
+        bottom = borders.find(qn("w:bottom")) if borders is not None else None
+        if bottom is not None:
+            bottom.set(qn("w:color"), "9FB4B4")
+            bottom.set(qn("w:sz"), "6")
+    _footer(doc, service_unit)
+    buffer = BytesIO()
+    doc.save(buffer)
+    return buffer.getvalue()
+
+
+def build_power_docx(raw: dict[str, Any]) -> bytes:
+    data = raw
+    task = data.get("task") or {}
+    project_name = str(data.get("project_name") or DEFAULT_PROJECT_NAME)
+    service_unit = str(data.get("service_unit") or DEFAULT_SERVICE_UNIT)
+    service_period = f"{task.get('service_start') or '—'} 至 {task.get('service_end') or '—'}"
+    payable = _money(data.get("payable_amount"))
+    usage = f"{_num(data.get('power_usage'))} kWh"
+    party_b_price = f"{_num(data.get('party_b_price'), 6)} 元/kWh"
+    payable_cn = str(data.get("payable_chinese") or "")
+    doc = _new_document()
+    _header_table(doc, "转供电费结算单", project_name, "结 算 单 据", outline=True)
+    _spacer(doc, 2)
+    _info_table(doc, [
+        ("结算月份", str(data.get("month") or "")),
+        ("单据编号", f"#{data.get('id')}"),
+        ("服务期间", service_period),
+        ("供能季", str(task.get("season") or "—")),
+    ], project_name, service_unit)
+    _spacer(doc, 2)
+    _kpi_table(doc, [
+        ("应付金额（人民币）", payable),
+        ("用电量", usage),
+        ("乙方电价（含损耗）", party_b_price),
+    ])
+
+    _section_title(doc, "一、单据信息")
+    _kv_table(doc, [
+        ["结算月份", str(data.get("month") or ""), "单据编号", str(data.get("id") or "")],
+        ["服务期间", service_period, "供能季", str(task.get("season") or "—")],
+    ])
+
+    _section_title(doc, "二、转供电费明细")
+    table = doc.add_table(rows=5, cols=4)
+    _set_table_widths(table, [3.2, 5.4, 3.8, 6.0])
+    values = [
+        ["甲方电价", f"{_num(data.get('party_a_price'), 4)} 元/kWh", "乙方电价（含损耗）", party_b_price],
+        ["损耗率", _percent(data.get("loss_rate")), "账单号", str(data.get("bill_no") or "—")],
+        ["起码", _num(data.get("start_reading")), "止码", _num(data.get("end_reading"))],
+        ["倍率", _multiplier_text(data.get("multiplier")), "用电量", usage],
+        ["应付金额合计", f"人民币{payable_cn}", "", payable],
+    ]
+    for r_idx, row_values in enumerate(values):
+        for c_idx, value in enumerate(row_values):
+            is_label = c_idx in (0, 2) and value != ""
+            is_total = r_idx == 4
+            _write_cell(
+                table.cell(r_idx, c_idx), value,
+                size=7.8 if r_idx < 4 else 7.5,
+                color=MUTED if is_label else (BRAND_DARK if c_idx == 3 or is_total else INK),
+                bold=not is_label,
+                fill=BRAND_LIGHTER if is_label or is_total else WHITE,
+                align=WD_ALIGN_PARAGRAPH.RIGHT if c_idx == 3 else WD_ALIGN_PARAGRAPH.LEFT,
+            )
+            _set_cell_margins(table.cell(r_idx, c_idx), 35, 55, 35, 55)
+        _prevent_split(table.rows[r_idx])
+    table.cell(4, 1).merge(table.cell(4, 2))
+
+    _section_title(doc, "三、结算说明")
+    note = doc.add_table(rows=1, cols=1)
+    _set_table_widths(note, [18.4])
+    _write_cell(
+        note.cell(0, 0),
+        "1. 本单据依据电表读数与当期电价核算，转供电费按月清月结。\n"
+        "2. 乙方电价已包含损耗，用电量按（止码－起码）× 倍率计算。\n"
+        "3. 本单据由系统根据结算数据自动生成，经双方确认后生效。",
+        size=7.8, color=MUTED, fill=WHITE,
+    )
 
     _section_title(doc, "签署")
     sig = doc.add_table(rows=1, cols=3)

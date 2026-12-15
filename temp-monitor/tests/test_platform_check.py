@@ -215,7 +215,8 @@ def test_credential_encrypted_and_online_capture_flow(client, seeded_points, mon
 
     sheet = client.post(
         "/api/v1/monitoring/platform/online/check-sheets",
-        json={"capture_ids": capture_ids, "season": "heating"},
+        # 倒序提交必须仍按各自 requested_time 正确配对，不能错位到其他批次。
+        json={"capture_ids": list(reversed(capture_ids)), "season": "heating"},
         headers=h,
     )
     assert sheet.status_code == 200, sheet.text
