@@ -18,6 +18,14 @@ from .entities import (
     SysConfig,
     User,
 )
+from .platform_check import (
+    PlatformCheckIssue,
+    PlatformCheckPoint,
+    PlatformCheckSheet,
+    PlatformCheckSlot,
+    PlatformCredential,
+    PlatformOnlineCapture,
+)
 
 __all__ = [
     "Base",
@@ -38,4 +46,10 @@ __all__ = [
     "MonitorBatch",
     "MonitorReading",
     "MonitorMapping",
+    "PlatformCheckSheet",
+    "PlatformCheckSlot",
+    "PlatformCheckPoint",
+    "PlatformCheckIssue",
+    "PlatformCredential",
+    "PlatformOnlineCapture",
 ]

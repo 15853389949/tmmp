@@ -180,6 +180,108 @@ export const monitoringApi = {
   templateUrl: () => '/api/v1/monitoring/template',
 }
 
+export const platformCheckApi = {
+  importCheck: (batchId: number, season?: string) =>
+    http.post(`/monitoring/platform/import-check/${batchId}`, { season: season || undefined }),
+  slots: (batchId: number) => http.get<PlatformSlot[]>(`/monitoring/platform/slots/${batchId}`),
+  createFromImport: (payload: {
+    source_batch_id: number
+    slot_times: string[]
+    season?: string
+    note?: string
+  }) => http.post<PlatformCheckSheet>('/monitoring/platform/check-sheets', payload),
+  credentials: () => http.get<PlatformCredential | null>('/monitoring/platform/credentials'),
+  saveCredentials: (payload: { username: string; password: string }) =>
+    http.post<PlatformCredential>('/monitoring/platform/credentials', payload),
+  onlineCapture: (payload: {
+    requested_time: string
+    season?: string
+    captcha?: string
+  }) => http.post<PlatformCaptureResult>('/monitoring/platform/online/capture', payload),
+  onlineCaptures: () => http.get<PlatformCapture[]>('/monitoring/platform/online/captures'),
+  createFromOnline: (payload: {
+    capture_ids: number[]
+    season?: string
+    note?: string
+  }) => http.post<PlatformCheckSheet>('/monitoring/platform/online/check-sheets', payload),
+  checkSheets: () => http.get<PlatformCheckSheet[]>('/monitoring/platform/check-sheets'),
+  checkSheet: (id: number) => http.get<PlatformCheckSheetDetail>(`/monitoring/platform/check-sheets/${id}`),
+}
+
+export interface PlatformSlot {
+  slot_time: string
+  point_count: number
+  is_complete: boolean
+  source_file: string | null
+}
+
+export interface PlatformCheckSheet {
+  id: number
+  source: string
+  season: string
+  business_start: string
+  business_end: string
+  slot_count: number
+  total_count: number
+  qualified_count: number
+  pass_rate: string
+  deduct_rate: string
+  needs_rectification: boolean
+  is_formal: boolean
+  status: string
+  note?: string | null
+  created_at: string
+}
+
+export interface PlatformCheckPoint {
+  id: number
+  slot_id: number
+  point_no: string
+  point_type: string
+  room_name: string | null
+  collect_time: string
+  temp_value: string | null
+  is_qualified: boolean
+  evidence_source: string
+  evidence_note: string | null
+}
+
+export interface PlatformCheckSheetDetail extends PlatformCheckSheet {
+  slots: Array<{
+    id: number
+    slot_time: string
+    is_complete: boolean
+    points: PlatformCheckPoint[]
+  }>
+}
+
+export interface PlatformCredential {
+  id: number
+  username: string
+  is_enabled: boolean
+  last_verified_at: string | null
+}
+
+export interface PlatformCapture {
+  id: number
+  requested_time: string
+  actual_time: string | null
+  status: string
+  message: string | null
+  sheet_id: number | null
+  captcha_mode: string
+  created_at: string
+}
+
+export interface PlatformCaptureResult {
+  capture_id: number
+  status: string
+  message: string
+  sheet_id: number | null
+  actual_time: string | null
+  captcha_image: string | null
+}
+
 export const attachmentsApi = {
   upload: (bizType: string, bizId: number, file: File) => {
     const form = new FormData()

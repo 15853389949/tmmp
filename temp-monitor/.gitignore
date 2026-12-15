@@ -10,6 +10,9 @@ htmlcov/
 .env
 *.db
 *.sqlite3
+platform_credential.key
+.tmp_document_export/
+.tmp_pdf_sample/
 
 # 虚拟环境
 .venv/

@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 from html import escape
 from io import BytesIO
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import mkdtemp
 from typing import Any
 
 from docx import Document
@@ -293,49 +293,53 @@ def _find_edge() -> Path:
 
 def build_pdf(html: str) -> bytes:
     edge = _find_edge()
-    with TemporaryDirectory(prefix="tm_document_") as temp_dir:
-        root = Path(temp_dir)
-        html_path = root / "document.html"
-        pdf_path = root / "document.pdf"
-        profile = root / "profile"
-        html_path.write_text(html, encoding="utf-8")
-        command = [
-            str(edge), "--headless=new", "--disable-gpu", "--disable-extensions",
-            "--no-sandbox", "--disable-dev-shm-usage", "--no-first-run",
-            "--no-default-browser-check", "--no-pdf-header-footer",
-            f"--user-data-dir={profile}", f"--print-to-pdf={pdf_path}", html_path.as_uri(),
-        ]
-        process = subprocess.Popen(
-            command,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
-        )
-        content: bytes | None = None
-        deadline = time.monotonic() + 45
-        try:
-            while time.monotonic() < deadline:
-                if pdf_path.is_file() and pdf_path.stat().st_size > 0:
-                    candidate = pdf_path.read_bytes()
-                    try:
-                        if len(PdfReader(BytesIO(candidate)).pages) == 1:
-                            content = candidate
-                            break
-                    except Exception:
-                        pass
-                    # Edge 主进程可能先于渲染子进程退出，PDF 文件随后才写完。
-                    # 因此只以“已生成且可解析的单页 PDF”为成功条件，不因主进程退出而提前失败。
-                    time.sleep(0.2)
-        finally:
-            if process.poll() is None:
-                subprocess.run(
-                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                    capture_output=True,
-                    check=False,
-                )
-                process.wait(timeout=10)
-        if content is None:
-            raise DocumentExportError("PDF 生成失败或超时")
+    # 本机 Edge 无头打印在 Windows 系统临时目录会挂起，改用项目内固定临时目录。
+    work_root = Path(__file__).resolve().parents[2] / ".tmp_document_export"
+    work_root.mkdir(parents=True, exist_ok=True)
+    root = Path(mkdtemp(prefix="doc_", dir=work_root))
+    html_path = root / "document.html"
+    pdf_path = root / "document.pdf"
+    profile = root / "profile"
+    html_path.write_text(html, encoding="utf-8")
+    command = [
+        str(edge), "--headless=new", "--disable-gpu", "--disable-extensions",
+        "--no-sandbox", "--disable-dev-shm-usage", "--no-first-run",
+        "--no-default-browser-check", "--no-pdf-header-footer",
+        f"--user-data-dir={profile}", f"--print-to-pdf={pdf_path}", html_path.as_uri(),
+    ]
+    process = subprocess.Popen(
+        command,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+    )
+    content: bytes | None = None
+    # 部分环境下 Edge 无头打印启动较慢（实测 20~65s 波动），留出充足余量避免误判超时。
+    deadline = time.monotonic() + 180
+    try:
+        while time.monotonic() < deadline:
+            if pdf_path.is_file() and pdf_path.stat().st_size > 0:
+                candidate = pdf_path.read_bytes()
+                try:
+                    if len(PdfReader(BytesIO(candidate)).pages) == 1:
+                        content = candidate
+                        break
+                except Exception:
+                    pass
+            # Edge 主进程可能先于渲染子进程退出，只以可解析的单页 PDF 为成功条件。
+            time.sleep(0.2)
+    finally:
+        if process.poll() is None:
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                capture_output=True,
+                check=False,
+            )
+            process.wait(timeout=10)
+        html_path.unlink(missing_ok=True)
+        pdf_path.unlink(missing_ok=True)
+    if content is None:
+        raise DocumentExportError("PDF 生成失败或超时")
     reader = PdfReader(BytesIO(content))
     if len(reader.pages) != 1:
         raise DocumentExportError(f"PDF 页数校验失败：当前 {len(reader.pages)} 页，要求单页")

@@ -17,6 +17,7 @@ from .api.v1.auth import router as auth_router
 from .api.v1.calculation import router as calculation_router
 from .api.v1.config import router as config_router
 from .api.v1.monitoring import router as monitoring_router
+from .api.v1.platform_check import router as platform_check_router
 from .api.v1.points import router as points_router
 from .api.v1.readings import router as readings_router
 from .api.v1.reports import router as reports_router
@@ -65,6 +66,11 @@ app.include_router(
 app.include_router(reports_router, prefix=f"{settings.api_prefix}/reports", tags=["历史档案与报表"])
 app.include_router(
     monitoring_router, prefix=f"{settings.api_prefix}/monitoring", tags=["平台监测(仅供参考)"]
+)
+app.include_router(
+    platform_check_router,
+    prefix=f"{settings.api_prefix}/monitoring/platform",
+    tags=["平台检查(辅助参考，不进考核结算)"],
 )
 
 

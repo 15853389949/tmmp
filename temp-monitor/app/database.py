@@ -52,6 +52,9 @@ def _ensure_columns() -> None:
             ("service_unit", "VARCHAR(200)"),
             ("config_version_no", "INTEGER"),
         ],
+        "biz_platform_online_capture": [
+            ("batch_id", "INTEGER"),
+        ],
     }
     with engine.begin() as conn:
         for table, additions in additions_by_table.items():

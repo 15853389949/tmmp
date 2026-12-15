@@ -179,3 +179,125 @@ class MonitorReadingOut(BaseModel):
 
 class MonitorMapIn(BaseModel):
     point_no: str = Field(min_length=1, description="人工指定测点编号")
+
+
+# ---------- 平台检查（独立参考资料，不进考核结算） ----------
+
+
+class PlatformImportCheckOut(BaseModel):
+    batch_id: int
+    file_name: str
+    total_rows: int
+    total_slots: int
+    complete_slots: int
+    incomplete_slots: int
+    point_count: int
+    qualified_rows: int
+    unqualified_rows: int
+    start_time: datetime | None = None
+    end_time: datetime | None = None
+    issue_count: int = 0
+    message: str = "导入文件已解析，天数与完整性不构成导入失败条件"
+
+
+class PlatformSlotOut(BaseModel):
+    slot_time: datetime
+    point_count: int
+    is_complete: bool
+    source_file: str | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class PlatformCheckPointOut(BaseModel):
+    id: int
+    slot_id: int
+    point_no: str
+    point_type: str
+    room_name: str | None = None
+    collect_time: datetime
+    temp_value: Decimal | None = None
+    is_qualified: bool
+    evidence_source: str
+    evidence_note: str | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class PlatformCheckSlotDetailOut(BaseModel):
+    id: int
+    slot_time: datetime
+    is_complete: bool
+    points: list[PlatformCheckPointOut]
+
+    model_config = {"from_attributes": True}
+
+
+class PlatformCheckSheetOut(BaseModel):
+    id: int
+    source: str
+    season: str
+    business_start: str
+    business_end: str
+    slot_count: int
+    total_count: int
+    qualified_count: int
+    pass_rate: Decimal
+    deduct_rate: Decimal
+    needs_rectification: bool
+    is_formal: bool
+    status: str
+    note: str | None = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class PlatformCheckSheetDetailOut(PlatformCheckSheetOut):
+    slots: list[PlatformCheckSlotDetailOut] = []
+
+
+class PlatformImportCheckIn(BaseModel):
+    season: str | None = Field(default=None, description="无法从月度考核唯一判断时必填")
+
+
+class PlatformCheckSheetIn(BaseModel):
+    source_batch_id: int
+    slot_times: list[datetime] = Field(min_length=3, max_length=3, description="必须选择3个真实存在的完整时点")
+    season: str | None = Field(default=None, description="无法从月度考核唯一判断时必填")
+    note: str | None = Field(default=None, max_length=500)
+
+
+class PlatformCredentialIn(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class PlatformCredentialOut(BaseModel):
+    id: int
+    username: str
+    is_enabled: bool
+    last_verified_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class PlatformOnlineCaptureIn(BaseModel):
+    requested_time: datetime = Field(description="选择的营业时点，日期+时间")
+    season: str | None = Field(default=None, pattern="^(heating|cooling)$")
+    captcha: str | None = Field(default=None, description="自动识别失败时由管理员输入")
+
+
+class PlatformOnlineCaptureOut(BaseModel):
+    capture_id: int
+    status: str
+    message: str
+    sheet_id: int | None = None
+    actual_time: datetime | None = None
+    captcha_image: str | None = None
+
+
+class PlatformOnlineCheckSheetIn(BaseModel):
+    capture_ids: list[int] = Field(min_length=3, max_length=3, description="必须选择3次在线读取记录")
+    season: str | None = Field(default=None, pattern="^(heating|cooling)$")
+    note: str | None = Field(default=None, max_length=500)

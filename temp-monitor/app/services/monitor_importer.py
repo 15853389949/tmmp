@@ -21,9 +21,9 @@ FIELDS = ["room_name", "temp_value", "heat_status", "collect_time"]
 # 表头别名（平台列名为准，兼容常见变体）
 HEADER_ALIASES = {
     "room_name": ["房间名称", "room_name", "房间"],
-    "temp_value": ["室内温度", "温度", "temp_value", "室内温度(℃)"],
+    "temp_value": ["室内温度", "温度", "室温℃", "室温", "temp_value", "室内温度(℃)"],
     "heat_status": ["供暖状态", "heat_status", "供热状态"],
-    "collect_time": ["采集时间", "collect_time", "采集日期"],
+    "collect_time": ["采集时间", "collect_time", "采集日期", "数据时间", "测温时间"],
 }
 REQUIRED = {"room_name", "temp_value", "collect_time"}
 
