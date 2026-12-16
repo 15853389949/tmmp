@@ -16,7 +16,13 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import MonitorBatch, MonitorMapping, MonitorReading, Point
+from app.models import (
+    MonitorBatch,
+    MonitorMapping,
+    MonitorReading,
+    PlatformCheckIssue,
+    Point,
+)
 from app.services.audit import log_action
 from app.services.monitor_importer import coerce_collect_time, coerce_temp, parse_rows
 from app.services.monitor_mapping import point_no_exists, resolve
@@ -154,6 +160,44 @@ def import_file(
             "unmapped": unmapped,
             "errors": errors,
         },
+        commit=False,
+    )
+    db.commit()
+    db.refresh(batch)
+    return batch
+
+
+def delete_monitor_batch(db: Session, batch_id: int, operator: str) -> MonitorBatch:
+    """逻辑删除批次及其明细、待映射记录与检查问题，保留已生成检查单快照。"""
+    batch = db.get(MonitorBatch, batch_id)
+    if batch is None or batch.is_deleted:
+        raise ValueError("导入批次不存在")
+
+    deleted_at = datetime.now()
+    batch.is_deleted = True
+    batch.updated_by = operator
+    batch.updated_at = deleted_at
+
+    for model in (MonitorReading, PlatformCheckIssue):
+        db.query(model).filter(
+            model.batch_id == batch_id,
+            model.is_deleted.is_(False),
+        ).update(
+            {
+                model.is_deleted: True,
+                model.updated_by: operator,
+                model.updated_at: deleted_at,
+            },
+            synchronize_session=False,
+        )
+
+    log_action(
+        db,
+        operator=operator,
+        object_type="monitor_batch",
+        object_id=batch_id,
+        action="delete",
+        detail={"file_name": batch.file_name, "snapshots_preserved": True},
         commit=False,
     )
     db.commit()

@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
@@ -259,3 +259,60 @@ def test_api_reject_duplicate_and_bad_mode(client, seeded_points):
         data={"mode": "skip"}, headers=h,
     )
     assert r.status_code == 400
+
+
+def test_api_readings_pagination_filters_and_batch_delete(client, seeded_points):
+    h = _token(client)
+    db = client.app.dependency_overrides[get_db]()
+    point = db.query(Point).filter(Point.point_no == "T01").first()
+    batch = MonitorBatch(
+        file_name="分页测试数据.xls",
+        file_hash="pagination-test",
+        total_rows=3,
+        mapped_rows=3,
+        unmapped_rows=0,
+        error_rows=0,
+        mode="skip",
+        created_by="test",
+    )
+    db.add(batch)
+    db.flush()
+    for hour, room in enumerate(("一号商铺", "二号商铺", "三号商铺"), start=9):
+        db.add(
+            MonitorReading(
+                batch_id=batch.id,
+                point_id=point.id,
+                room_name=room,
+                temp_value=Decimal("20.00"),
+                collect_time=datetime(2026, 12, 7, hour),
+                source_file=batch.file_name,
+                is_mapped=True,
+                created_by="test",
+            )
+        )
+    db.commit()
+
+    legacy = client.get("/api/v1/monitoring/readings", headers=h)
+    assert legacy.status_code == 200 and len(legacy.json()) == 3
+    assert legacy.headers["X-Total-Count"] == "3"
+
+    first = client.get("/api/v1/monitoring/readings?page=1&page_size=2", headers=h)
+    second = client.get("/api/v1/monitoring/readings?page=2&page_size=2", headers=h)
+    assert len(first.json()) == 2 and len(second.json()) == 1
+    assert first.headers["X-Page"] == "1" and first.headers["X-Page-Size"] == "2"
+
+    filtered = client.get(
+        "/api/v1/monitoring/readings",
+        params={
+            "start_date": date(2026, 12, 7).isoformat(),
+            "end_date": date(2026, 12, 7).isoformat(),
+            "point_no": "T01",
+            "keyword": "二号",
+        },
+        headers=h,
+    )
+    assert len(filtered.json()) == 1 and filtered.json()[0]["room_name"] == "二号商铺"
+    assert client.get("/api/v1/monitoring/readings?page=0", headers=h).status_code == 400
+
+    assert client.delete(f"/api/v1/monitoring/batches/{batch.id}", headers=h).status_code == 204
+    assert client.get("/api/v1/monitoring/readings", headers=h).json() == []

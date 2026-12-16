@@ -13,8 +13,12 @@ from app.models import (
     Assessment,
     MonitorBatch,
     MonitorReading,
+    PlatformCheckIssue,
     PlatformCheckPoint,
+    PlatformCheckSheet,
+    PlatformCheckSlot,
     PlatformCredential,
+    PlatformOnlineCapture,
     ServiceSettlement,
 )
 from app.services import bootstrap
@@ -118,10 +122,14 @@ def test_analyze_and_create_sheet(test_db, seeded_points):
     assert report["complete_slots"] == 3
     assert report["incomplete_slots"] == 1
     assert report["qualified_rows"] == 42
+    assert report["unqualified_rows"] == 0  # 21:30 营业外数据完全排除
     assert len(list_complete_slots(test_db, batch.id)) == 3
 
     times = [item["slot_time"] for item in list_complete_slots(test_db, batch.id)]
     sheet = create_sheet_from_import(test_db, batch.id, times, operator="admin")
+    duplicate = create_sheet_from_import(test_db, batch.id, list(reversed(times)), operator="admin")
+    assert duplicate.id == sheet.id and duplicate.reused is True
+    assert test_db.query(PlatformCheckSheet).count() == 1
     assert sheet.total_count == 48
     assert sheet.qualified_count == 48
     assert sheet.pass_rate == Decimal("1.000000")
@@ -224,6 +232,17 @@ def test_credential_encrypted_and_online_capture_flow(client, seeded_points, mon
     assert sheet.json()["total_count"] == 48
     assert sheet.json()["qualified_count"] == 48
 
+    duplicate = client.post(
+        "/api/v1/monitoring/platform/online/check-sheets",
+        # 不同提交顺序仍应命中同一组三时点检查单。
+        json={"capture_ids": capture_ids, "season": "heating"},
+        headers=h,
+    )
+    assert duplicate.status_code == 200, duplicate.text
+    assert duplicate.json()["id"] == sheet.json()["id"]
+    assert duplicate.json()["reused"] is True
+    assert db.query(PlatformCheckSheet).count() == 1
+
 
 def test_platform_check_does_not_touch_assessment_or_settlement(test_db, seeded_points):
     batch = _seed_batch(test_db, seeded_points)
@@ -254,3 +273,55 @@ def test_platform_check_does_not_touch_assessment_or_settlement(test_db, seeded_
     test_db.refresh(settlement)
     assert (assessment.qualified_count, assessment.pass_rate, assessment.status) == before
     assert (settlement.pass_rate, settlement.deduct_rate, settlement.payable_amount, settlement.status) == settlement_before
+
+
+def test_platform_delete_endpoints_soft_delete_only(client, seeded_points):
+    h = _token(client)
+    party_a = _token(client, "party_a", "partyA123")
+    db = client.app.dependency_overrides[get_db]()
+    batch = _seed_batch(db, seeded_points)
+    db.add(
+        PlatformCheckIssue(
+            batch_id=batch.id,
+            issue_type="incomplete_slot",
+            severity="warning",
+            slot_time=datetime(2026, 12, 7, 21, 30),
+            message="测试问题",
+            created_by="test",
+        )
+    )
+    times = [item["slot_time"] for item in list_complete_slots(db, batch.id)]
+    sheet = create_sheet_from_import(db, batch.id, times, operator="admin")
+    capture = PlatformOnlineCapture(
+        batch_id=batch.id,
+        requested_time=datetime(2026, 12, 7, 9),
+        actual_time=datetime(2026, 12, 7, 9),
+        status="success",
+        captcha_mode="auto",
+        sheet_id=sheet.id,
+        created_by="test",
+    )
+    db.add(capture)
+    db.commit()
+
+    assert client.delete(f"/api/v1/monitoring/batches/{batch.id}", headers=party_a).status_code == 403
+    assert client.delete(f"/api/v1/monitoring/batches/{batch.id}", headers=h).status_code == 204
+    db.refresh(batch)
+    db.refresh(sheet)
+    assert batch.is_deleted is True
+    assert db.query(MonitorReading).filter(MonitorReading.is_deleted.is_(False)).count() == 0
+    assert db.query(PlatformCheckIssue).filter(PlatformCheckIssue.is_deleted.is_(False)).count() == 0
+    assert sheet.is_deleted is False  # 已生成检查单快照始终保留
+    assert client.get("/api/v1/monitoring/readings", headers=h).json() == []
+
+    capture_id = capture.id
+    assert client.delete(f"/api/v1/monitoring/platform/online/captures/{capture_id}", headers=h).status_code == 204
+    db.refresh(capture)
+    db.refresh(sheet)
+    assert capture.is_deleted is True and capture.sheet_id == sheet.id
+    assert sheet.is_deleted is False
+
+    assert client.delete(f"/api/v1/monitoring/platform/check-sheets/{sheet.id}", headers=h).status_code == 204
+    db.refresh(sheet)
+    assert sheet.is_deleted is True
+    assert db.query(PlatformCheckSlot).filter(PlatformCheckSlot.is_deleted.is_(False)).count() == 0

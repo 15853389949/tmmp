@@ -33,6 +33,7 @@ from app.services.monitor_importer import coerce_collect_time, coerce_temp
 from app.services.monitor_mapping import resolve
 from app.services.platform_check_rules import (
     parse_season,
+    platform_in_business,
     platform_judge_temp,
     standard_snapshot,
 )
@@ -160,6 +161,9 @@ def analyze_import_batch(
                 )
             seen.add(point_no)
 
+            # 营业外记录完全排除统计口径，但仍保留完整性检查。
+            if not platform_in_business(slot_time, season):
+                continue
             qualified = platform_judge_temp(reading.temp_value, season, slot_time)
             if qualified:
                 qualified_rows += 1
@@ -232,6 +236,98 @@ def _deduct_result(pass_rate: Decimal) -> tuple[Decimal, bool]:
     return match_deduct_rate(pass_rate), needs_rectification(pass_rate)
 
 
+def _find_existing_sheet_by_slots(
+    db: Session,
+    source: str,
+    slot_times: list[datetime],
+    source_batch_id: int | None = None,
+) -> PlatformCheckSheet | None:
+    """按来源与三个时点集合查找未删除检查单，保证重复生成幂等。"""
+    expected = {t.replace(microsecond=0) for t in slot_times}
+    stmt = select(PlatformCheckSheet).where(
+        PlatformCheckSheet.is_deleted.is_(False),
+        PlatformCheckSheet.source == source,
+        PlatformCheckSheet.slot_count == len(expected),
+    )
+    if source_batch_id is not None:
+        stmt = stmt.where(PlatformCheckSheet.source_batch_id == source_batch_id)
+    sheets = db.scalars(stmt.order_by(PlatformCheckSheet.id.desc())).all()
+    if not sheets:
+        return None
+    sheet_ids = [sheet.id for sheet in sheets]
+    slot_rows = db.execute(
+        select(PlatformCheckSlot.sheet_id, PlatformCheckSlot.slot_time).where(
+            PlatformCheckSlot.is_deleted.is_(False),
+            PlatformCheckSlot.sheet_id.in_(sheet_ids),
+        )
+    ).all()
+    slots_by_sheet: dict[int, set[datetime]] = defaultdict(set)
+    for sheet_id, slot_time in slot_rows:
+        slots_by_sheet[sheet_id].add(slot_time.replace(microsecond=0))
+    by_id = {sheet.id: sheet for sheet in sheets}
+    for sheet_id, times in slots_by_sheet.items():
+        if times == expected:
+            return by_id[sheet_id]
+    return None
+
+
+def delete_platform_check_sheet(db: Session, sheet_id: int, operator: str) -> PlatformCheckSheet:
+    """逻辑删除检查单及其时点/明细快照，不删除在线读取记录。"""
+    sheet = db.get(PlatformCheckSheet, sheet_id)
+    if sheet is None or sheet.is_deleted:
+        raise PlatformCheckError("平台检查单不存在")
+    deleted_at = datetime.now()
+    sheet.is_deleted = True
+    sheet.updated_by = operator
+    sheet.updated_at = deleted_at
+    for model in (PlatformCheckSlot, PlatformCheckPoint, PlatformCheckIssue):
+        db.query(model).filter(
+            model.sheet_id == sheet_id,
+            model.is_deleted.is_(False),
+        ).update(
+            {
+                model.is_deleted: True,
+                model.updated_by: operator,
+                model.updated_at: deleted_at,
+            },
+            synchronize_session=False,
+        )
+    log_action(
+        db,
+        operator=operator,
+        object_type="platform_check_sheet",
+        object_id=sheet_id,
+        action="delete",
+        detail={"source": sheet.source},
+        commit=False,
+    )
+    db.commit()
+    db.refresh(sheet)
+    return sheet
+
+
+def delete_online_capture(db: Session, capture_id: int, operator: str) -> PlatformOnlineCapture:
+    """仅逻辑删除在线读取记录，保留其已关联检查单。"""
+    capture = db.get(PlatformOnlineCapture, capture_id)
+    if capture is None or capture.is_deleted:
+        raise PlatformCheckError("在线读取记录不存在")
+    capture.is_deleted = True
+    capture.updated_by = operator
+    capture.updated_at = datetime.now()
+    log_action(
+        db,
+        operator=operator,
+        object_type="platform_online_capture",
+        object_id=capture_id,
+        action="delete",
+        detail={"sheet_id": capture.sheet_id},
+        commit=False,
+    )
+    db.commit()
+    db.refresh(capture)
+    return capture
+
+
 def create_sheet_from_import(
     db: Session,
     batch_id: int,
@@ -244,6 +340,11 @@ def create_sheet_from_import(
     normalized_times = sorted({t.replace(microsecond=0) for t in slot_times})
     if len(normalized_times) != 3:
         raise PlatformCheckError("每次平台检查必须选择3个不同的时间截面")
+
+    existing = _find_existing_sheet_by_slots(db, "import", normalized_times, batch_id)
+    if existing is not None:
+        existing.reused = True
+        return existing
 
     available = {item["slot_time"].replace(microsecond=0) for item in list_complete_slots(db, batch_id)}
     missing = [t for t in normalized_times if t not in available]
@@ -525,12 +626,18 @@ def create_sheet_from_captures(
     captures = [db.get(PlatformOnlineCapture, i) for i in normalized_ids]
     if any(c is None or c.is_deleted or c.status != "success" for c in captures):
         raise PlatformCheckError("在线读取记录不存在或未成功完成")
-    if any(c.sheet_id for c in captures):
-        raise PlatformCheckError("所选在线读取记录已用于生成检查单")
     batch_ids = [c.batch_id for c in captures]
     if any(not b for b in batch_ids):
         raise PlatformCheckError("在线读取记录缺少关联数据批次")
     slot_times = sorted(c.requested_time.replace(microsecond=0) for c in captures)
+
+    # 已生成过同一组三时点时直接复用，避免因 capture 被标记占用而误报。
+    existing = _find_existing_sheet_by_slots(db, "online", slot_times)
+    if existing is not None:
+        existing.reused = True
+        return existing
+    if any(c.sheet_id for c in captures):
+        raise PlatformCheckError("所选在线读取记录已用于生成检查单")
 
     season = resolve_season(db, slot_times, season_requested)
     standard = standard_snapshot(season)

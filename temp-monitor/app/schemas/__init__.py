@@ -248,6 +248,7 @@ class PlatformCheckSheetOut(BaseModel):
     is_formal: bool
     status: str
     note: str | None = None
+    reused: bool = False
     created_at: datetime
 
     model_config = {"from_attributes": True}

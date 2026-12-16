@@ -9,7 +9,7 @@ from io import BytesIO
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, get_current_user, require_admin, require_any_member
@@ -24,6 +24,7 @@ from app.schemas import (
 )
 from app.services.audit import log_action
 from app.services.monitor_service import (
+    delete_monitor_batch,
     duplicate_batch,
     file_sha256,
     import_file,
@@ -79,31 +80,81 @@ def list_batches(db: Session = Depends(get_db), _: CurrentUser = Depends(get_cur
     ).all()
 
 
+@router.delete("/batches/{batch_id}", status_code=204, summary="逻辑删除导入批次及其明细")
+def remove_batch(
+    batch_id: int,
+    db: Session = Depends(get_db),
+    current: CurrentUser = Depends(require_admin),
+):
+    try:
+        delete_monitor_batch(db, batch_id, current.username)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(status_code=204)
+
+
 @router.get("/readings", response_model=list[MonitorReadingOut], summary="监测明细查询")
 def list_monitor_readings(
+    response: Response,
     point_no: str | None = None,
     start: datetime | None = None,
     end: datetime | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    keyword: str | None = None,
     mapped: bool | None = None,
     limit: int = 500,
+    page: int | None = None,
+    page_size: int = 100,
     db: Session = Depends(get_db),
     _: CurrentUser = Depends(get_current_user),
 ):
-    q = select(MonitorReading).where(MonitorReading.is_deleted.is_(False))
+    """查询有效批次的监测明细；未传 page 时保持原有列表行为。"""
+    q = (
+        select(MonitorReading)
+        .join(MonitorBatch, MonitorReading.batch_id == MonitorBatch.id)
+        .where(
+            MonitorReading.is_deleted.is_(False),
+            MonitorBatch.is_deleted.is_(False),
+        )
+    )
     if point_no:
         point = db.scalar(select(Point).where(Point.point_no == point_no, Point.is_deleted.is_(False)))
         if point is None:
+            response.headers["X-Total-Count"] = "0"
             return []
         q = q.where(MonitorReading.point_id == point.id)
     if start:
         q = q.where(MonitorReading.collect_time >= start)
     if end:
         q = q.where(MonitorReading.collect_time <= end)
+    if start_date:
+        q = q.where(MonitorReading.collect_time >= datetime.combine(start_date, datetime.min.time()))
+    if end_date:
+        q = q.where(MonitorReading.collect_time < datetime.combine(end_date + timedelta(days=1), datetime.min.time()))
+    if keyword and keyword.strip():
+        term = f"%{keyword.strip()}%"
+        q = q.where(
+            or_(
+                MonitorReading.room_name.ilike(term),
+                MonitorReading.source_file.ilike(term),
+            )
+        )
     if mapped is not None:
         q = q.where(MonitorReading.is_mapped.is_(mapped))
-    rows = db.scalars(
-        q.order_by(MonitorReading.collect_time.desc(), MonitorReading.id.desc()).limit(min(limit, 2000))
-    ).all()
+
+    total = db.scalar(select(func.count()).select_from(q.subquery())) or 0
+    response.headers["X-Total-Count"] = str(total)
+    ordered = q.order_by(MonitorReading.collect_time.desc(), MonitorReading.id.desc())
+    if page is None:
+        rows = db.scalars(ordered.limit(min(limit, 2000))).all()
+    else:
+        if page < 1:
+            raise HTTPException(status_code=400, detail="page 必须从 1 开始")
+        page_size = max(1, min(page_size, 200))
+        rows = db.scalars(ordered.offset((page - 1) * page_size).limit(page_size)).all()
+        response.headers["X-Page"] = str(page)
+        response.headers["X-Page-Size"] = str(page_size)
     return _attach_point_no(db, rows)
 
 
@@ -112,10 +163,14 @@ def list_unmapped(
     db: Session = Depends(get_db), _: CurrentUser = Depends(get_current_user)
 ):
     rows = db.scalars(
-        select(MonitorReading).where(
+        select(MonitorReading)
+        .join(MonitorBatch, MonitorReading.batch_id == MonitorBatch.id)
+        .where(
             MonitorReading.is_deleted.is_(False),
+            MonitorBatch.is_deleted.is_(False),
             MonitorReading.is_mapped.is_(False),
-        ).order_by(MonitorReading.room_name, MonitorReading.collect_time.desc())
+        )
+        .order_by(MonitorReading.room_name, MonitorReading.collect_time.desc())
     ).all()
     return _attach_point_no(db, rows)
 
@@ -247,12 +302,16 @@ def compare_readings(
     end = start + timedelta(days=1)
 
     platform = db.scalars(
-        select(MonitorReading).where(
+        select(MonitorReading)
+        .join(MonitorBatch, MonitorReading.batch_id == MonitorBatch.id)
+        .where(
             MonitorReading.point_id == point.id,
             MonitorReading.is_deleted.is_(False),
+            MonitorBatch.is_deleted.is_(False),
             MonitorReading.collect_time >= start,
             MonitorReading.collect_time < end,
-        ).order_by(MonitorReading.collect_time)
+        )
+        .order_by(MonitorReading.collect_time)
     ).all()
     manual = db.scalars(
         select(Reading).where(

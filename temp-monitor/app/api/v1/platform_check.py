@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, get_current_user, require_admin
@@ -26,6 +26,8 @@ from app.services.platform_check_service import (
     analyze_import_batch,
     create_sheet_from_captures,
     create_sheet_from_import,
+    delete_online_capture,
+    delete_platform_check_sheet,
     get_active_credential,
     list_complete_slots,
     list_online_captures,
@@ -118,6 +120,19 @@ def get_check_sheet(
         raise _bad_request(exc) from exc
 
 
+@router.delete("/check-sheets/{sheet_id}", status_code=204, summary="逻辑删除平台检查单")
+def remove_check_sheet(
+    sheet_id: int,
+    db: Session = Depends(get_db),
+    current: CurrentUser = Depends(require_admin),
+):
+    try:
+        delete_platform_check_sheet(db, sheet_id, current.username)
+    except PlatformCheckError as exc:
+        raise _bad_request(exc) from exc
+    return Response(status_code=204)
+
+
 @router.get("/credentials", response_model=PlatformCredentialOut | None, summary="查看平台凭据配置")
 def get_credential(
     db: Session = Depends(get_db),
@@ -199,6 +214,19 @@ def online_captures(
     _: CurrentUser = Depends(require_admin),
 ):
     return list_online_captures(db)
+
+
+@router.delete("/online/captures/{capture_id}", status_code=204, summary="逻辑删除在线读取记录")
+def remove_online_capture(
+    capture_id: int,
+    db: Session = Depends(get_db),
+    current: CurrentUser = Depends(require_admin),
+):
+    try:
+        delete_online_capture(db, capture_id, current.username)
+    except PlatformCheckError as exc:
+        raise _bad_request(exc) from exc
+    return Response(status_code=204)
 
 
 @router.post("/online/check-sheets", response_model=PlatformCheckSheetOut, summary="按3次在线读取生成检查单")
