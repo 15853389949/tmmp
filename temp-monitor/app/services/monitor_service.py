@@ -10,10 +10,11 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime
+from collections import defaultdict
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -203,6 +204,75 @@ def delete_monitor_batch(db: Session, batch_id: int, operator: str) -> MonitorBa
     db.commit()
     db.refresh(batch)
     return batch
+
+
+def trend_by_point(
+    db: Session,
+    point_no: str,
+    bucket_minutes: int,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    keyword: str | None = None,
+) -> dict:
+    """按时间桶聚合单个测点的完整查询结果，供趋势图使用。"""
+    if bucket_minutes <= 0 or bucket_minutes > 43200:
+        raise ValueError("bucket_minutes 必须在 1 到 43200 之间")
+    point = db.scalar(select(Point).where(Point.point_no == point_no, Point.is_deleted.is_(False)))
+    if point is None:
+        raise ValueError("测点不存在或已停用")
+
+    q = (
+        select(MonitorReading)
+        .join(MonitorBatch, MonitorReading.batch_id == MonitorBatch.id)
+        .where(
+            MonitorReading.point_id == point.id,
+            MonitorReading.is_deleted.is_(False),
+            MonitorBatch.is_deleted.is_(False),
+        )
+    )
+    if start_date:
+        q = q.where(MonitorReading.collect_time >= datetime.combine(start_date, datetime.min.time()))
+    if end_date:
+        q = q.where(
+            MonitorReading.collect_time < datetime.combine(end_date + timedelta(days=1), datetime.min.time())
+        )
+    if keyword and keyword.strip():
+        term = f"%{keyword.strip()}%"
+        q = q.where(
+            or_(
+                MonitorReading.room_name.ilike(term),
+                MonitorReading.source_file.ilike(term),
+            )
+        )
+    rows = db.scalars(q.order_by(MonitorReading.collect_time)).all()
+
+    grouped: dict[datetime, list[Decimal]] = defaultdict(list)
+    bucket_seconds = bucket_minutes * 60
+    for row in rows:
+        if row.temp_value is None:
+            continue
+        stamp = int(row.collect_time.timestamp()) // bucket_seconds * bucket_seconds
+        grouped[datetime.fromtimestamp(stamp)].append(row.temp_value)
+
+    points = []
+    for bucket_time in sorted(grouped):
+        values = grouped[bucket_time]
+        points.append(
+            {
+                "bucket_time": bucket_time,
+                "bucket_end": bucket_time + timedelta(minutes=bucket_minutes),
+                "avg_temp": (sum(values) / len(values)).quantize(Decimal("0.01")),
+                "min_temp": min(values),
+                "max_temp": max(values),
+                "sample_count": len(values),
+            }
+        )
+    return {
+        "point_no": point_no,
+        "bucket_minutes": bucket_minutes,
+        "total_rows": len(rows),
+        "points": points,
+    }
 
 
 def map_unmapped_reading(db: Session, reading_id: int, point_no: str, operator: str) -> MonitorReading:

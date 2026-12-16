@@ -144,8 +144,13 @@
 
     <!-- 监测明细 + 趋势图 -->
     <div class="card card-pad ledger">
-      <h3 class="card-title">监测明细（{{ readingTotal }}）</h3>
-      <form class="inline-form filter-row" @submit.prevent="loadReadings(1)">
+      <div class="card-title-row">
+        <h3 class="card-title">监测明细（{{ readingTotal }}）</h3>
+        <button class="btn sm" @click="detailsExpanded = !detailsExpanded">
+          {{ detailsExpanded ? '收起明细' : '展开明细' }}
+        </button>
+      </div>
+      <form class="inline-form filter-row" @submit.prevent="runReadingQuery">
         <div class="form-field">
           <label>开始日期</label>
           <input v-model="readingQuery.start_date" type="date" />
@@ -156,8 +161,8 @@
         </div>
         <div class="form-field">
           <label>按测点筛选</label>
-          <select v-model="readingQuery.point_no">
-            <option value="">全部测点</option>
+          <select v-model="readingQuery.point_no" @change="loadTrend">
+            <option value="">全部测点（趋势需选择测点）</option>
             <option v-for="p in points" :key="p.id" :value="p.point_no">{{ p.point_no }} · {{ p.location }}</option>
           </select>
         </div>
@@ -170,18 +175,13 @@
         </button>
         <button class="btn" type="button" @click="resetReadingQuery">重置</button>
       </form>
-      <div class="inline-form filter-row chart-row">
-        <div class="form-field">
-          <label>趋势图测点</label>
-          <select v-model="chartPoint">
-            <option value="">选择测点查看曲线</option>
-            <option v-for="p in points" :key="p.id" :value="p.point_no">{{ p.point_no }}</option>
-          </select>
-        </div>
-        <span class="muted small">趋势图基于当前页数据</span>
+      <div class="chart-meta muted small">
+        趋势基于完整查询范围 · {{ bucketLabel }}
       </div>
-      <MonitorTrend :points="chartData" />
-      <div class="table-wrap mt-14">
+      <div ref="chartShell" class="chart-shell">
+        <MonitorTrend :points="chartData" />
+      </div>
+      <div v-if="detailsExpanded" class="table-wrap mt-14">
         <table class="tbl">
           <thead><tr><th scope="col">测点</th><th scope="col">房间名称</th><th scope="col" class="num">温度</th><th scope="col">供暖状态</th><th scope="col">采集时间</th><th scope="col">来源文件</th></tr></thead>
           <tbody>
@@ -197,7 +197,7 @@
         </table>
         <div v-if="!readings.length" class="empty">当前条件下暂无监测数据</div>
       </div>
-      <div class="pager">
+      <div v-if="detailsExpanded" class="pager">
         <span class="muted small">第 {{ readingPage }} / {{ readingPageCount }} 页，共 {{ readingTotal }} 条</span>
         <button class="btn sm" :disabled="readingPage <= 1 || loadingReadings" @click="loadReadings(readingPage - 1)">上一页</button>
         <button class="btn sm" :disabled="readingPage >= readingPageCount || loadingReadings" @click="loadReadings(readingPage + 1)">下一页</button>
@@ -378,11 +378,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import {
   monitoringApi,
   platformCheckApi,
   pointsApi,
+  type MonitorTrendPoint,
   type PlatformCapture,
   type PlatformCheckSheet,
   type PlatformCheckSheetDetail,
@@ -423,7 +424,13 @@ const readingPage = ref(1)
 const readingPageSize = 50
 const readingTotal = ref(0)
 const loadingReadings = ref(false)
-const chartPoint = ref('')
+const detailsExpanded = ref(false)
+const trendData = ref<MonitorTrendPoint[]>([])
+const trendBucketMinutes = ref(60)
+const trendTotal = ref(0)
+const chartShell = ref<HTMLElement | null>(null)
+const chartWidth = ref(560)
+let chartObserver: ResizeObserver | null = null
 const mappingsExpanded = ref(false)
 const selectedMapId = ref<number | null>(null)
 const showMapForm = ref(false)
@@ -484,9 +491,13 @@ const selectedSlots = computed(() =>
 const canCreateImportSheet = computed(
   () => selectedSlots.value.length === 3 && new Set(selectedSlots.value).size === 3,
 )
-const chartData = computed(() => {
-  const src = chartPoint.value ? readings.value.filter((r) => r.point_no === chartPoint.value) : []
-  return src.map((r) => ({ collect_time: r.collect_time, temp_value: r.temp_value, room_name: r.room_name }))
+const chartData = computed(() => trendData.value)
+const bucketLabel = computed(() => {
+  const minutes = trendBucketMinutes.value
+  if (minutes < 60) return `${minutes} 分钟聚合`
+  if (minutes < 1440) return `${minutes / 60} 小时聚合`
+  if (minutes < 10080) return `${minutes / 1440} 天聚合`
+  return `${minutes / 10080} 周聚合`
 })
 const sheetDetailRows = computed(() =>
   (sheetDetail.value?.slots ?? []).flatMap((slot) =>
@@ -516,6 +527,10 @@ async function loadAll() {
   batches.value = bt.data
   unmapped.value = um.data
   mappings.value = mp.data
+  if (!readingQuery.point_no && pt.data.length) {
+    readingQuery.point_no = pt.data[0].point_no
+  }
+  await loadTrend()
 }
 
 async function loadReadings(page = readingPage.value) {
@@ -541,12 +556,47 @@ async function loadReadings(page = readingPage.value) {
   }
 }
 
+function chooseBucketMinutes(): number {
+  const buckets = [30, 60, 180, 360, 720, 1440, 10080, 43200]
+  const targetLabels = Math.max(8, Math.min(20, Math.floor(chartWidth.value / 48)))
+  const start = readingQuery.start_date ? new Date(`${readingQuery.start_date}T00:00:00`).getTime() : null
+  const end = readingQuery.end_date ? new Date(`${readingQuery.end_date}T00:00:00`).getTime() : null
+  const days = start !== null && end !== null && end >= start ? Math.round((end - start) / 86400000) + 1 : 2
+  const roughMinutes = (days * 1440) / targetLabels
+  return buckets.find((value) => value >= roughMinutes) ?? buckets[buckets.length - 1]
+}
+
+async function loadTrend() {
+  if (!readingQuery.point_no) {
+    trendData.value = []
+    trendTotal.value = 0
+    return
+  }
+  trendBucketMinutes.value = chooseBucketMinutes()
+  try {
+    const res = await monitoringApi.trend({
+      point_no: readingQuery.point_no,
+      bucket_minutes: trendBucketMinutes.value,
+      start_date: readingQuery.start_date || undefined,
+      end_date: readingQuery.end_date || undefined,
+      keyword: readingQuery.keyword || undefined,
+    })
+    trendData.value = res.data.points
+    trendTotal.value = res.data.total_rows
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '趋势数据加载失败')
+  }
+}
+
+async function runReadingQuery() {
+  await Promise.all([loadReadings(1), loadTrend()])
+}
+
 function resetReadingQuery() {
   readingQuery.start_date = ''
   readingQuery.end_date = ''
-  readingQuery.point_no = ''
   readingQuery.keyword = ''
-  loadReadings(1)
+  runReadingQuery()
 }
 
 function onFileChange(e: Event) {
@@ -845,10 +895,26 @@ async function openSheet(id: number) {
   }
 }
 
-onMounted(() => {
-  loadAll()
-  loadReadings(1)
+onMounted(async () => {
+  if (chartShell.value) {
+    chartWidth.value = chartShell.value.clientWidth || 560
+    chartObserver = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width
+      if (width && Math.abs(width - chartWidth.value) > 30) {
+        chartWidth.value = width
+        if (readingQuery.point_no) loadTrend()
+      }
+    })
+    chartObserver.observe(chartShell.value)
+  }
+  await loadAll()
+  await loadReadings(1)
   loadPlatformChecks()
+})
+
+onBeforeUnmount(() => {
+  chartObserver?.disconnect()
+  chartObserver = null
 })
 </script>
 
@@ -864,6 +930,8 @@ onMounted(() => {
 .slot-picker .form-field { width: 100%; }
 .card-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .chart-row { margin-top: 10px; }
+.chart-meta { margin: 10px 0 2px; }
+.chart-shell { width: 100%; max-width: 900px; }
 .pager { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 12px; }
 .form-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .sheet-detail { margin-top: 16px; border-top: 1px solid var(--line, #c9e3e1); padding-top: 12px; }

@@ -1,40 +1,53 @@
 <template>
-  <div class="monitor-trend">
-    <svg class="chart" :viewBox="`0 0 ${W} ${H}`" role="img" aria-label="平台监测温度时间曲线">
+  <div ref="shell" class="monitor-trend">
+    <svg class="chart" :viewBox="`0 0 ${W} ${H}`" role="img" aria-label="平台监测温度趋势">
       <g v-for="v in ticks" :key="'g' + v">
-        <line :x1="PAD.l" :y1="yAt(v)" :x2="W - PAD.r" :y2="yAt(v)" class="grid" />
-        <text :x="PAD.l - 8" :y="yAt(v) + 4" class="axis" text-anchor="end">{{ v }}℃</text>
+        <line :x1="PAD.l" :x2="W - PAD.r" :y1="yAt(v)" :y2="yAt(v)" class="grid" />
+        <text :x="PAD.l - 4" :y="yAt(v) + 2.5" class="axis" text-anchor="end">{{ v }}℃</text>
       </g>
-      <polyline v-if="pts.length" :points="linePoints" class="line" />
+      <polyline v-if="pts.length > 1" :points="linePoints" class="line" />
       <g v-for="(p, i) in pts" :key="i">
-        <circle :cx="p.x" :cy="p.y" r="2.5" class="dot">
-          <title>{{ p.time }}：{{ p.temp }}℃（{{ p.room }}）</title>
+        <circle :cx="p.x" :cy="p.y" r="2" class="dot">
+          <title>{{ p.label }}：{{ p.temp }}℃（{{ p.min }}–{{ p.max }}℃，{{ p.count }} 条）</title>
         </circle>
       </g>
-      <text v-if="!pts.length" :x="W / 2" :y="H / 2" class="empty-t" text-anchor="middle">该测点暂无平台监测数据</text>
-      <text :x="PAD.l" :y="H - 6" class="axis" text-anchor="start">{{ leftLabel }}</text>
-      <text :x="W - PAD.r" :y="H - 6" class="axis" text-anchor="end">{{ rightLabel }}</text>
+      <g v-for="tick in xTicks" :key="tick.key">
+        <text :x="tick.x" :y="H - 7" class="axis x-axis" :text-anchor="tick.anchor">{{ tick.label }}</text>
+      </g>
+      <text v-if="!pts.length" :x="W / 2" :y="H / 2" class="empty-t" text-anchor="middle">选择测点后显示趋势曲线</text>
     </svg>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { formatTime } from '@/utils/format'
 
-interface TrendPoint { collect_time: string; temp_value: string | number | null; room_name: string }
+interface TrendPoint {
+  bucket_time: string
+  bucket_end: string
+  avg_temp: string | number
+  min_temp: string | number
+  max_temp: string | number
+  sample_count: number
+}
 const props = defineProps<{ points: TrendPoint[] }>()
 
 const W = 560
 const H = 180
-const PAD = { l: 36, r: 12, t: 12, b: 24 }
+const PAD = { l: 30, r: 8, t: 8, b: 18 }
 const plotW = W - PAD.l - PAD.r
 const plotH = H - PAD.t - PAD.b
+const shell = ref<HTMLElement | null>(null)
 
 const sorted = computed(() =>
   [...props.points]
-    .map((p) => ({ ...p, t: new Date(p.collect_time.replace(' ', 'T')).getTime(), n: Number(p.temp_value) || 0 }))
-    .filter((p) => Number.isFinite(p.n))
+    .map((p) => ({
+      ...p,
+      t: new Date(p.bucket_time.replace(' ', 'T')).getTime(),
+      n: Number(p.avg_temp),
+    }))
+    .filter((p) => Number.isFinite(p.n) && Number.isFinite(p.t))
     .sort((a, b) => a.t - b.t),
 )
 const minT = computed(() => Math.floor(Math.min(0, ...sorted.value.map((p) => p.n)) / 5) * 5)
@@ -51,20 +64,37 @@ function xAt(i: number) {
 }
 const pts = computed(() =>
   sorted.value.map((p, i) => ({
-    x: xAt(i), y: yAt(p.n), temp: p.temp_value, room: p.room_name, time: formatTime(p.collect_time),
+    x: xAt(i),
+    y: yAt(p.n),
+    label: formatTime(p.bucket_time).slice(5, 16),
+    temp: p.avg_temp,
+    min: p.min_temp,
+    max: p.max_temp,
+    count: p.sample_count,
   })),
 )
 const linePoints = computed(() => pts.value.map((p) => `${p.x},${p.y}`).join(' '))
-const leftLabel = computed(() => (sorted.value.length ? formatTime(sorted.value[0].collect_time).slice(5, 16) : ''))
-const rightLabel = computed(() => (sorted.value.length ? formatTime(sorted.value[sorted.value.length - 1].collect_time).slice(5, 16) : ''))
+const xTicks = computed(() => {
+  const total = pts.value.length
+  if (!total) return []
+  const count = Math.min(5, total)
+  const indexes = Array.from({ length: count }, (_, i) => Math.round((i * (total - 1)) / (count - 1 || 1)))
+  return [...new Set(indexes)].map((i) => ({
+    key: `x-${i}`,
+    x: pts.value[i].x,
+    label: pts.value[i].label,
+    anchor: i === 0 ? 'start' : i === total - 1 ? 'end' : 'middle',
+  }))
+})
 </script>
 
 <style scoped>
 .monitor-trend { width: 100%; }
-.chart { width: 100%; height: auto; display: block; }
-.grid { stroke: var(--line); stroke-width: 0.5; stroke-dasharray: 3 3; }
-.axis { fill: var(--ink-3); font-size: 9px; font-family: var(--font-num); }
-.line { fill: none; stroke: var(--cool); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.chart { width: 100%; height: auto; display: block; overflow: visible; }
+.grid { stroke: var(--line); stroke-width: 0.4; stroke-dasharray: 2 3; }
+.axis { fill: var(--ink-3); font-size: 7px; font-family: var(--font-num); }
+.x-axis { font-size: 6.5px; }
+.line { fill: none; stroke: var(--cool); stroke-width: 1.2; stroke-linejoin: round; stroke-linecap: round; }
 .dot { fill: var(--cool); }
-.empty-t { fill: var(--ink-3); font-size: 11px; }
+.empty-t { fill: var(--ink-3); font-size: 10px; }
 </style>

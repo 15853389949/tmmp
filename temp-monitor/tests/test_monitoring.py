@@ -314,5 +314,16 @@ def test_api_readings_pagination_filters_and_batch_delete(client, seeded_points)
     assert len(filtered.json()) == 1 and filtered.json()[0]["room_name"] == "二号商铺"
     assert client.get("/api/v1/monitoring/readings?page=0", headers=h).status_code == 400
 
+    trend = client.get(
+        "/api/v1/monitoring/readings/trend",
+        params={"point_no": "T01", "bucket_minutes": 60, "start_date": "2026-12-07", "end_date": "2026-12-07"},
+        headers=h,
+    )
+    assert trend.status_code == 200, trend.text
+    assert trend.json()["total_rows"] == 3
+    assert len(trend.json()["points"]) == 3
+    assert all(item["avg_temp"] == "20.00" and item["sample_count"] == 1 for item in trend.json()["points"])
+    assert client.get("/api/v1/monitoring/readings/trend", params={"point_no": "T99"}, headers=h).status_code == 400
+
     assert client.delete(f"/api/v1/monitoring/batches/{batch.id}", headers=h).status_code == 204
     assert client.get("/api/v1/monitoring/readings", headers=h).json() == []

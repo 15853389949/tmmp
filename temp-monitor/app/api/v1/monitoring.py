@@ -21,6 +21,7 @@ from app.schemas import (
     MonitorMappingIn,
     MonitorMappingOut,
     MonitorReadingOut,
+    MonitorTrendOut,
 )
 from app.services.audit import log_action
 from app.services.monitor_service import (
@@ -29,6 +30,7 @@ from app.services.monitor_service import (
     file_sha256,
     import_file,
     map_unmapped_reading,
+    trend_by_point,
 )
 
 router = APIRouter()
@@ -91,6 +93,22 @@ def remove_batch(
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(status_code=204)
+
+
+@router.get("/readings/trend", response_model=MonitorTrendOut, summary="监测明细趋势聚合")
+def monitor_reading_trend(
+    point_no: str,
+    bucket_minutes: int = 60,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    keyword: str | None = None,
+    db: Session = Depends(get_db),
+    _: CurrentUser = Depends(get_current_user),
+):
+    try:
+        return trend_by_point(db, point_no, bucket_minutes, start_date, end_date, keyword)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/readings", response_model=list[MonitorReadingOut], summary="监测明细查询")

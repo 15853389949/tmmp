@@ -160,6 +160,22 @@ export const reportsApi = {
   exportUrl: () => '/api/v1/reports/export/assessments.csv',
 }
 
+export interface MonitorTrendPoint {
+  bucket_time: string
+  bucket_end: string
+  avg_temp: string
+  min_temp: string
+  max_temp: string
+  sample_count: number
+}
+
+export interface MonitorTrendResult {
+  point_no: string
+  bucket_minutes: number
+  total_rows: number
+  points: MonitorTrendPoint[]
+}
+
 export const monitoringApi = {
   batches: () => http.get('/monitoring/batches'),
   readings: (params?: {
@@ -172,6 +188,13 @@ export const monitoringApi = {
     page?: number
     page_size?: number
   }) => http.get('/monitoring/readings', { params: params || {} }),
+  trend: (params: {
+    point_no: string
+    bucket_minutes: number
+    start_date?: string
+    end_date?: string
+    keyword?: string
+  }) => http.get<MonitorTrendResult>('/monitoring/readings/trend', { params }),
   unmapped: () => http.get('/monitoring/unmapped'),
   mappings: () => http.get('/monitoring/mappings'),
   removeBatch: (id: number) => http.delete(`/monitoring/batches/${id}`),

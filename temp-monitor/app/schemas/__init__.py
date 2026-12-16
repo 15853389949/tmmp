@@ -177,6 +177,26 @@ class MonitorReadingOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class MonitorTrendPointOut(BaseModel):
+    bucket_time: datetime
+    bucket_end: datetime
+    avg_temp: Decimal
+    min_temp: Decimal
+    max_temp: Decimal
+    sample_count: int
+
+    model_config = {"from_attributes": True}
+
+
+class MonitorTrendOut(BaseModel):
+    point_no: str
+    bucket_minutes: int
+    total_rows: int
+    points: list[MonitorTrendPointOut]
+
+    model_config = {"from_attributes": True}
+
+
 class MonitorMapIn(BaseModel):
     point_no: str = Field(min_length=1, description="人工指定测点编号")
 
