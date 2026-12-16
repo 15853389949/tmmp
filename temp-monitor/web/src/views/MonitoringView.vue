@@ -43,7 +43,7 @@
       <div v-if="!batches.length" class="empty">暂无导入记录</div>
       <div v-else class="table-wrap">
         <table class="tbl">
-          <thead><tr><th scope="col">文件</th><th scope="col">导入时间</th><th scope="col" class="num">总行</th><th scope="col" class="num">映射</th><th scope="col" class="num">待映射</th><th scope="col" class="num">错误</th><th scope="col">模式</th><th scope="col">操作人</th></tr></thead>
+          <thead><tr><th scope="col">文件</th><th scope="col">导入时间</th><th scope="col" class="num">总行</th><th scope="col" class="num">映射</th><th scope="col" class="num">待映射</th><th scope="col" class="num">错误</th><th scope="col">模式</th><th scope="col">操作人</th><th scope="col">操作</th></tr></thead>
           <tbody>
             <tr v-for="b in batches" :key="b.id">
               <td>{{ b.file_name }}</td>
@@ -54,6 +54,10 @@
               <td class="num">{{ b.error_rows }}</td>
               <td><span class="tag" :class="b.mode === 'overwrite' ? 'info' : 'gray'">{{ b.mode === 'overwrite' ? '覆盖' : '跳过' }}</span></td>
               <td>{{ b.created_by }}</td>
+              <td>
+                <button v-if="auth.isAdmin" class="btn sm danger" @click="onDeleteBatch(b)">删除</button>
+                <span v-else class="muted small">—</span>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -87,7 +91,12 @@
 
     <!-- 映射维护区 -->
     <div class="card card-pad ledger">
-      <h3 class="card-title">测点映射（{{ mappings.length }}）</h3>
+      <div class="card-title-row">
+        <h3 class="card-title">测点映射（{{ mappings.length }}）</h3>
+        <button class="btn sm" @click="mappingsExpanded = !mappingsExpanded">
+          {{ mappingsExpanded ? '收起' : '展开' }}
+        </button>
+      </div>
       <p class="muted small">房间名称或定位键（如 B1-W）→ 测点。人工映射（manual）优先于自动映射（auto）。</p>
       <ActionToolbar :actions="mapToolbar" @action="onMapToolbar" hint="选中映射行后可编辑或删除" />
       <form v-if="showMapForm" class="inline-form map-form" @submit.prevent="onSaveMapping">
@@ -106,7 +115,7 @@
         <button class="btn primary" type="submit" :disabled="savingMap">{{ savingMap ? '保存中…' : '保存' }}</button>
         <button class="btn" type="button" @click="closeMapForm">取消</button>
       </form>
-      <div class="table-wrap">
+      <div v-if="mappingsExpanded" class="table-wrap">
         <table class="tbl">
           <thead><tr><th scope="col">匹配键</th><th scope="col">目标测点</th><th scope="col">来源</th><th scope="col">状态</th></tr></thead>
           <tbody>
@@ -135,15 +144,33 @@
 
     <!-- 监测明细 + 趋势图 -->
     <div class="card card-pad ledger">
-      <h3 class="card-title">监测明细（{{ filteredReadings.length }}）</h3>
-      <div class="inline-form filter-row">
+      <h3 class="card-title">监测明细（{{ readingTotal }}）</h3>
+      <form class="inline-form filter-row" @submit.prevent="loadReadings(1)">
+        <div class="form-field">
+          <label>开始日期</label>
+          <input v-model="readingQuery.start_date" type="date" />
+        </div>
+        <div class="form-field">
+          <label>结束日期</label>
+          <input v-model="readingQuery.end_date" type="date" />
+        </div>
         <div class="form-field">
           <label>按测点筛选</label>
-          <select v-model="filterPoint">
+          <select v-model="readingQuery.point_no">
             <option value="">全部测点</option>
             <option v-for="p in points" :key="p.id" :value="p.point_no">{{ p.point_no }} · {{ p.location }}</option>
           </select>
         </div>
+        <div class="form-field">
+          <label>关键字（房间/来源文件）</label>
+          <input v-model="readingQuery.keyword" placeholder="输入房间名称或文件名" />
+        </div>
+        <button class="btn primary" type="submit" :disabled="loadingReadings">
+          {{ loadingReadings ? '查询中…' : '查询' }}
+        </button>
+        <button class="btn" type="button" @click="resetReadingQuery">重置</button>
+      </form>
+      <div class="inline-form filter-row chart-row">
         <div class="form-field">
           <label>趋势图测点</label>
           <select v-model="chartPoint">
@@ -151,13 +178,14 @@
             <option v-for="p in points" :key="p.id" :value="p.point_no">{{ p.point_no }}</option>
           </select>
         </div>
+        <span class="muted small">趋势图基于当前页数据</span>
       </div>
       <MonitorTrend :points="chartData" />
       <div class="table-wrap mt-14">
         <table class="tbl">
           <thead><tr><th scope="col">测点</th><th scope="col">房间名称</th><th scope="col" class="num">温度</th><th scope="col">供暖状态</th><th scope="col">采集时间</th><th scope="col">来源文件</th></tr></thead>
           <tbody>
-            <tr v-for="r in filteredReadings.slice(0, 300)" :key="r.id">
+            <tr v-for="r in readings" :key="r.id">
               <td><b>{{ r.point_no || '未映射' }}</b></td>
               <td>{{ r.room_name }}</td>
               <td class="num">{{ r.temp_value }}</td>
@@ -167,10 +195,12 @@
             </tr>
           </tbody>
         </table>
-        <div v-if="!filteredReadings.length" class="empty">暂无监测数据，请先导入平台导出文件</div>
-        <p v-if="filteredReadings.length > 300" class="muted small">
-          仅显示前 300 条，共 {{ filteredReadings.length }} 条；可用上方「按测点筛选」查看指定测点。
-        </p>
+        <div v-if="!readings.length" class="empty">当前条件下暂无监测数据</div>
+      </div>
+      <div class="pager">
+        <span class="muted small">第 {{ readingPage }} / {{ readingPageCount }} 页，共 {{ readingTotal }} 条</span>
+        <button class="btn sm" :disabled="readingPage <= 1 || loadingReadings" @click="loadReadings(readingPage - 1)">上一页</button>
+        <button class="btn sm" :disabled="readingPage >= readingPageCount || loadingReadings" @click="loadReadings(readingPage + 1)">下一页</button>
       </div>
     </div>
 
@@ -200,24 +230,33 @@
       <div v-if="importCheckReport" class="check-report">
         共 {{ importCheckReport.total_slots }} 个时间截面；完整 <b>{{ importCheckReport.complete_slots }}</b> 个，不完整
         <b>{{ importCheckReport.incomplete_slots }}</b> 个；达标行 {{ importCheckReport.qualified_rows }}，不达标行
-        <b>{{ importCheckReport.unqualified_rows }}</b>。天数不完整不影响导入结果。
+        <b>{{ importCheckReport.unqualified_rows }}</b>。天数不完整不影响导入结果；达标统计仅含营业时段数据。
       </div>
     </div>
 
     <!-- 平台检查：导入时点抽查 -->
     <div class="card card-pad ledger" v-if="checkSlots.length">
-      <h3 class="card-title">导入时点抽查（选择 3 个完整时间截面）</h3>
+      <h3 class="card-title">导入时点抽查（日期 + 营业时点，共 3 组）</h3>
       <div class="slot-grid">
-        <label v-for="s in checkSlots" :key="s.slot_time" class="slot-item">
-          <input type="checkbox" :value="s.slot_time" v-model="selectedSlots" />
-          <span>{{ formatTime(s.slot_time) }} · {{ s.point_count }} 点</span>
-        </label>
+        <div v-for="(sel, index) in slotSelections" :key="index" class="slot-picker">
+          <label class="form-field">
+            <span>日期 {{ index + 1 }}</span>
+            <input v-model="sel.date" type="date" @change="onSlotSelectionChange(index)" />
+          </label>
+          <label class="form-field">
+            <span>营业时点</span>
+            <select v-model="sel.time" @change="onSlotSelectionChange(index)">
+              <option v-for="t in presetTimes" :key="t" :value="t">{{ t }}</option>
+            </select>
+          </label>
+          <span class="muted small">{{ matchedSlotLabel(index) }}</span>
+        </div>
       </div>
       <div class="form-actions">
-        <button class="btn primary" :disabled="selectedSlots.length !== 3 || creatingSheet" @click="createImportSheet">
+        <button class="btn primary" :disabled="!canCreateImportSheet || creatingSheet" @click="createImportSheet">
           {{ creatingSheet ? '生成中…' : '生成平台检查单' }}
         </button>
-        <span class="muted small">仅真实存在且 14 点齐全的截面可选择；检查单不进入考核结算。</span>
+        <span class="muted small">系统按日期+时点匹配该批次最接近的真实完整截面；检查单不进入考核结算。</span>
       </div>
     </div>
 
@@ -265,7 +304,7 @@
       </div>
       <div class="table-wrap mt-14" v-if="captures.length">
         <table class="tbl">
-          <thead><tr><th scope="col">选择</th><th scope="col">请求时点</th><th scope="col">状态</th><th scope="col">说明</th><th scope="col">验证码</th></tr></thead>
+          <thead><tr><th scope="col">选择</th><th scope="col">请求时点</th><th scope="col">状态</th><th scope="col">说明</th><th scope="col">验证码</th><th scope="col">操作</th></tr></thead>
           <tbody>
             <tr v-for="c in captures" :key="c.id">
               <td><input type="checkbox" :value="c.id" v-model="selectedCaptureIds" :disabled="!!c.sheet_id" /></td>
@@ -273,6 +312,7 @@
               <td>{{ c.status }}</td>
               <td>{{ c.message || '—' }}</td>
               <td>{{ c.captcha_mode }}</td>
+              <td><button class="btn sm danger" @click="onDeleteCapture(c)">删除</button></td>
             </tr>
           </tbody>
         </table>
@@ -291,6 +331,7 @@
       <div v-else class="table-wrap">
         <table class="tbl">
           <thead><tr><th scope="col">编号</th><th scope="col">来源</th><th scope="col">供能季</th><th scope="col">达标</th><th scope="col">达标率</th><th scope="col">扣费率</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+
           <tbody>
             <tr v-for="s in checkSheets" :key="s.id">
               <td>#{{ s.id }}</td>
@@ -300,23 +341,33 @@
               <td>{{ formatPercent(s.pass_rate) }}</td>
               <td>{{ formatPercent(s.deduct_rate) }}</td>
               <td>{{ s.is_formal ? '正式' : '参考' }}</td>
-              <td><button class="btn sm" @click="openSheet(s.id)">查看</button></td>
+              <td>
+                <button class="btn sm" @click="openSheet(s.id)">查看</button>
+                <button v-if="auth.isAdmin" class="btn sm danger" @click="onDeleteSheet(s)">删除</button>
+              </td>
             </tr>
           </tbody>
         </table>
       </div>
       <div v-if="sheetDetail" class="sheet-detail">
-        <h4>检查单 #{{ sheetDetail.id }} · {{ sheetDetail.business_start }}–{{ sheetDetail.business_end }}</h4>
+        <div class="card-title-row">
+          <h4>检查单 #{{ sheetDetail.id }} · {{ sheetDetail.business_start }}–{{ sheetDetail.business_end }}</h4>
+          <button class="btn sm" @click="sheetDetailExpanded = !sheetDetailExpanded">
+            {{ sheetDetailExpanded ? '收起' : '展开' }}
+          </button>
+        </div>
         <p class="muted small">{{ sheetDetail.note || '平台数据检查单，仅作辅助参考资料，不进入考核结算。' }}</p>
-        <div v-for="slot in sheetDetail.slots" :key="slot.id" class="sheet-slot">
-          <b>{{ formatTime(slot.slot_time) }}</b>
+        <div v-if="sheetDetailExpanded" class="table-wrap">
           <table class="tbl compact-tbl">
-            <thead><tr><th>测点</th><th>房间</th><th>温度</th><th>判定</th><th>证据来源</th></tr></thead>
+            <thead><tr><th>时点</th><th>测点</th><th>房间</th><th>温度</th><th>判定</th><th>证据来源</th></tr></thead>
             <tbody>
-              <tr v-for="p in slot.points" :key="p.id">
-                <td>{{ p.point_no }}</td><td>{{ p.room_name || '—' }}</td><td>{{ p.temp_value || '—' }}</td>
-                <td>{{ p.is_qualified ? '达标' : '不达标' }}</td>
-                <td>{{ p.evidence_source === 'default_qualified' ? '默认合格／平台无数据' : '平台数据' }}</td>
+              <tr v-for="row in sheetDetailRows" :key="row.key">
+                <td>{{ row.slot_time }}</td>
+                <td>{{ row.point_no }}</td>
+                <td>{{ row.room_name || '—' }}</td>
+                <td>{{ row.temp_value || '—' }}</td>
+                <td>{{ row.is_qualified ? '达标' : '不达标' }}</td>
+                <td>{{ row.evidence_source === 'default_qualified' ? '默认合格／平台无数据' : '平台数据' }}</td>
               </tr>
             </tbody>
           </table>
@@ -367,8 +418,13 @@ const forceImport = ref(false)
 const importing = ref(false)
 const importResult = ref<Batch | null>(null)
 
-const filterPoint = ref('')
+const readingQuery = reactive({ start_date: '', end_date: '', point_no: '', keyword: '' })
+const readingPage = ref(1)
+const readingPageSize = 50
+const readingTotal = ref(0)
+const loadingReadings = ref(false)
 const chartPoint = ref('')
+const mappingsExpanded = ref(false)
 const selectedMapId = ref<number | null>(null)
 const showMapForm = ref(false)
 const editingMapId = ref<number | null>(null)
@@ -381,7 +437,10 @@ interface ImportCheckReport {
   incomplete_slots: number
   qualified_rows: number
   unqualified_rows: number
+  season?: string
 }
+
+interface SlotSelection { date: string; time: string }
 
 const checkBatchId = ref<number | ''>('')
 const checkSeason = ref('')
@@ -389,7 +448,21 @@ const checking = ref(false)
 const creatingSheet = ref(false)
 const importCheckReport = ref<ImportCheckReport | null>(null)
 const checkSlots = ref<PlatformSlot[]>([])
-const selectedSlots = ref<string[]>([])
+const slotSelections = ref<SlotSelection[]>([
+  { date: '', time: '' },
+  { date: '', time: '' },
+  { date: '', time: '' },
+])
+
+const effectiveCheckSeason = computed(() => checkSeason.value || importCheckReport.value?.season || 'heating')
+const presetTimes = computed(() => {
+  const end = effectiveCheckSeason.value === 'cooling' ? 22 : 21
+  const times: string[] = []
+  for (let minutes = 9 * 60; minutes <= end * 60; minutes += 30) {
+    times.push(`${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`)
+  }
+  return times
+})
 
 const credential = ref<PlatformCredential | null>(null)
 const credentialForm = reactive({ username: '', password: '' })
@@ -402,14 +475,28 @@ const creatingOnlineSheet = ref(false)
 
 const checkSheets = ref<PlatformCheckSheet[]>([])
 const sheetDetail = ref<PlatformCheckSheetDetail | null>(null)
+const sheetDetailExpanded = ref(true)
 
-const filteredReadings = computed(() =>
-  filterPoint.value ? readings.value.filter((r) => r.point_no === filterPoint.value) : readings.value,
+const readingPageCount = computed(() => Math.max(1, Math.ceil(readingTotal.value / readingPageSize)))
+const selectedSlots = computed(() =>
+  slotSelections.value.map((sel) => matchedSlot(sel)).filter((v): v is string => !!v),
+)
+const canCreateImportSheet = computed(
+  () => selectedSlots.value.length === 3 && new Set(selectedSlots.value).size === 3,
 )
 const chartData = computed(() => {
   const src = chartPoint.value ? readings.value.filter((r) => r.point_no === chartPoint.value) : []
   return src.map((r) => ({ collect_time: r.collect_time, temp_value: r.temp_value, room_name: r.room_name }))
 })
+const sheetDetailRows = computed(() =>
+  (sheetDetail.value?.slots ?? []).flatMap((slot) =>
+    slot.points.map((point) => ({
+      key: `${slot.id}-${point.id}`,
+      slot_time: formatTime(slot.slot_time),
+      ...point,
+    })),
+  ),
+)
 const selectedMap = computed(() => mappings.value.find((m) => m.id === selectedMapId.value) ?? null)
 
 const mapToolbar = computed<ToolbarAction[]>(() => {
@@ -422,15 +509,44 @@ const mapToolbar = computed<ToolbarAction[]>(() => {
 })
 
 async function loadAll() {
-  const [pt, bt, rd, um, mp] = await Promise.all([
-    pointsApi.list(), monitoringApi.batches(), monitoringApi.readings(),
-    monitoringApi.unmapped(), monitoringApi.mappings(),
+  const [pt, bt, um, mp] = await Promise.all([
+    pointsApi.list(), monitoringApi.batches(), monitoringApi.unmapped(), monitoringApi.mappings(),
   ])
   points.value = pt.data
   batches.value = bt.data
-  readings.value = rd.data
   unmapped.value = um.data
   mappings.value = mp.data
+}
+
+async function loadReadings(page = readingPage.value) {
+  loadingReadings.value = true
+  try {
+    const params = {
+      start_date: readingQuery.start_date || undefined,
+      end_date: readingQuery.end_date || undefined,
+      point_no: readingQuery.point_no || undefined,
+      keyword: readingQuery.keyword || undefined,
+      page,
+      page_size: readingPageSize,
+    }
+    const res = await monitoringApi.readings(params)
+    readings.value = res.data
+    const totalHeader = res.headers['x-total-count'] ?? res.headers['X-Total-Count']
+    readingTotal.value = Number(totalHeader ?? res.data.length)
+    readingPage.value = page
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '监测明细加载失败')
+  } finally {
+    loadingReadings.value = false
+  }
+}
+
+function resetReadingQuery() {
+  readingQuery.start_date = ''
+  readingQuery.end_date = ''
+  readingQuery.point_no = ''
+  readingQuery.keyword = ''
+  loadReadings(1)
 }
 
 function onFileChange(e: Event) {
@@ -446,6 +562,7 @@ async function onImport() {
     importResult.value = res.data
     toast.success('平台数据导入完成')
     await loadAll()
+    await loadReadings(1)
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '导入失败')
   } finally {
@@ -460,6 +577,7 @@ async function onMap(r: MonitorRow) {
     await monitoringApi.mapReading(r.id, pointNo)
     toast.success('已指定测点并建立映射')
     await loadAll()
+    await loadReadings(1)
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '映射失败')
   }
@@ -490,6 +608,7 @@ async function onSaveMapping() {
     toast.success('映射已保存')
     closeMapForm()
     await loadAll()
+    await loadReadings(1)
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '保存失败')
   } finally {
@@ -510,6 +629,111 @@ async function onDeleteMap(m: Mapping) {
     selectedMapId.value = null
     toast.success('映射已删除')
     await loadAll()
+    await loadReadings(1)
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '删除失败')
+  }
+}
+
+function slotDate(value: string): string {
+  return value.replace('T', ' ').slice(0, 10)
+}
+
+function slotClock(value: string): string {
+  return value.replace('T', ' ').slice(11, 16)
+}
+
+function matchedSlot(sel: SlotSelection): string | null {
+  if (!sel.date || !sel.time) return null
+  const target = new Date(`${sel.date}T${sel.time}:00`).getTime()
+  let best: string | null = null
+  let bestGap = Number.POSITIVE_INFINITY
+  for (const slot of checkSlots.value) {
+    if (slotDate(slot.slot_time) !== sel.date) continue
+    const gap = Math.abs(new Date(slot.slot_time.replace(' ', 'T')).getTime() - target)
+    if (gap < bestGap) {
+      bestGap = gap
+      best = slot.slot_time
+    }
+  }
+  return best
+}
+
+function matchedSlotLabel(index: number): string {
+  const matched = matchedSlot(slotSelections.value[index])
+  return matched ? `匹配：${formatTime(matched)}` : '未找到完整截面'
+}
+
+function onSlotSelectionChange(_index: number) {
+  // selectedSlots 为计算属性，选择器变化后自动重新匹配。
+}
+
+function resetSlotSelections() {
+  slotSelections.value = checkSlots.value.slice(0, 3).map((slot) => ({
+    date: slotDate(slot.slot_time),
+    time: slotClock(slot.slot_time),
+  }))
+  while (slotSelections.value.length < 3) {
+    slotSelections.value.push({ date: '', time: '' })
+  }
+}
+
+async function onDeleteBatch(batch: Batch) {
+  const ok = await confirm.ask({
+    title: '删除导入批次',
+    message: `确定删除批次「${batch.file_name}」吗？其明细与检查问题将一并逻辑删除，已生成检查单快照保留。`,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!ok) return
+  try {
+    await monitoringApi.removeBatch(batch.id)
+    if (checkBatchId.value === batch.id) {
+      checkBatchId.value = ''
+      importCheckReport.value = null
+      checkSlots.value = []
+      resetSlotSelections()
+    }
+    toast.success('导入批次已删除')
+    await loadAll()
+    await loadPlatformChecks()
+    await loadReadings(1)
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '删除失败')
+  }
+}
+
+async function onDeleteSheet(sheet: PlatformCheckSheet) {
+  const ok = await confirm.ask({
+    title: '删除平台检查单',
+    message: `确定删除检查单 #${sheet.id} 吗？其时点与测点明细将一并逻辑删除；在线读取记录保留。`,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!ok) return
+  try {
+    await platformCheckApi.removeCheckSheet(sheet.id)
+    if (sheetDetail.value?.id === sheet.id) sheetDetail.value = null
+    toast.success('平台检查单已删除')
+    await loadPlatformChecks()
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '删除失败')
+  }
+}
+
+async function onDeleteCapture(capture: PlatformCapture) {
+  const ok = await confirm.ask({
+    title: '删除在线读取记录',
+    message: `确定删除 ${formatTime(capture.requested_time)} 的在线读取记录吗？已有关联检查单保留。`,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!ok) return
+  try {
+    await platformCheckApi.removeCapture(capture.id)
+    selectedCaptureIds.value = selectedCaptureIds.value.filter((id) => id !== capture.id)
+    toast.success('在线读取记录已删除')
+    await loadPlatformChecks()
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '删除失败')
   }
@@ -535,7 +759,7 @@ async function runImportCheck() {
     const res = await platformCheckApi.importCheck(Number(checkBatchId.value), checkSeason.value || undefined)
     importCheckReport.value = res.data
     checkSlots.value = (await platformCheckApi.slots(Number(checkBatchId.value))).data
-    selectedSlots.value = []
+    resetSlotSelections()
     toast.success('全量检查完成')
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '全量检查失败')
@@ -545,15 +769,15 @@ async function runImportCheck() {
 }
 
 async function createImportSheet() {
-  if (!checkBatchId.value || selectedSlots.value.length !== 3) return
+  if (!checkBatchId.value || !canCreateImportSheet.value) return
   creatingSheet.value = true
   try {
-    await platformCheckApi.createFromImport({
+    const res = await platformCheckApi.createFromImport({
       source_batch_id: Number(checkBatchId.value),
       slot_times: selectedSlots.value,
       season: checkSeason.value || undefined,
     })
-    toast.success('平台检查单已生成')
+    toast.success(res.data.reused ? '已存在相同检查单，直接复用' : '平台检查单已生成')
     await loadPlatformChecks()
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '检查单生成失败')
@@ -598,11 +822,11 @@ async function createOnlineSheet() {
   if (selectedCaptureIds.value.length !== 3) return
   creatingOnlineSheet.value = true
   try {
-    await platformCheckApi.createFromOnline({
+    const res = await platformCheckApi.createFromOnline({
       capture_ids: selectedCaptureIds.value,
       season: captureForm.season || undefined,
     })
-    toast.success('在线检查单已生成')
+    toast.success(res.data.reused ? '已存在相同检查单，直接复用' : '在线检查单已生成')
     selectedCaptureIds.value = []
     await loadPlatformChecks()
   } catch (e) {
@@ -615,6 +839,7 @@ async function createOnlineSheet() {
 async function openSheet(id: number) {
   try {
     sheetDetail.value = (await platformCheckApi.checkSheet(id)).data
+    sheetDetailExpanded.value = true
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '检查单加载失败')
   }
@@ -622,6 +847,7 @@ async function openSheet(id: number) {
 
 onMounted(() => {
   loadAll()
+  loadReadings(1)
   loadPlatformChecks()
 })
 </script>
@@ -634,8 +860,12 @@ onMounted(() => {
 .check-report { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line, #c9e3e1); border-radius: 6px; background: var(--cool-light, #f3fbfa); font-size: 13px; }
 .slot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin: 10px 0 14px; }
 .slot-item { display: flex; align-items: center; gap: 6px; padding: 7px 9px; border: 1px solid var(--line, #c9e3e1); border-radius: 5px; font-size: 13px; }
+.slot-picker { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line, #c9e3e1); border-radius: 5px; }
+.slot-picker .form-field { width: 100%; }
+.card-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.chart-row { margin-top: 10px; }
+.pager { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 12px; }
 .form-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .sheet-detail { margin-top: 16px; border-top: 1px solid var(--line, #c9e3e1); padding-top: 12px; }
-.sheet-slot { margin-top: 12px; }
 .compact-tbl { margin-top: 6px; font-size: 12px; }
 </style>

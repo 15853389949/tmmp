@@ -7,7 +7,7 @@
       </g>
       <polyline v-if="pts.length" :points="linePoints" class="line" />
       <g v-for="(p, i) in pts" :key="i">
-        <circle :cx="p.x" :cy="p.y" r="4" class="dot">
+        <circle :cx="p.x" :cy="p.y" r="2.5" class="dot">
           <title>{{ p.time }}：{{ p.temp }}℃（{{ p.room }}）</title>
         </circle>
       </g>
@@ -25,9 +25,9 @@ import { formatTime } from '@/utils/format'
 interface TrendPoint { collect_time: string; temp_value: string | number | null; room_name: string }
 const props = defineProps<{ points: TrendPoint[] }>()
 
-const W = 640
-const H = 220
-const PAD = { l: 44, r: 16, t: 18, b: 30 }
+const W = 560
+const H = 180
+const PAD = { l: 36, r: 12, t: 12, b: 24 }
 const plotW = W - PAD.l - PAD.r
 const plotH = H - PAD.t - PAD.b
 
@@ -63,8 +63,8 @@ const rightLabel = computed(() => (sorted.value.length ? formatTime(sorted.value
 .monitor-trend { width: 100%; }
 .chart { width: 100%; height: auto; display: block; }
 .grid { stroke: var(--line); stroke-width: 0.5; stroke-dasharray: 3 3; }
-.axis { fill: var(--ink-3); font-size: 11px; font-family: var(--font-num); }
-.line { fill: none; stroke: var(--cool); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.axis { fill: var(--ink-3); font-size: 9px; font-family: var(--font-num); }
+.line { fill: none; stroke: var(--cool); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 .dot { fill: var(--cool); }
-.empty-t { fill: var(--ink-3); font-size: 13px; }
+.empty-t { fill: var(--ink-3); font-size: 11px; }
 </style>

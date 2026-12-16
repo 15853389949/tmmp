@@ -162,10 +162,19 @@ export const reportsApi = {
 
 export const monitoringApi = {
   batches: () => http.get('/monitoring/batches'),
-  readings: (params?: { point_no?: string; start?: string; end?: string; mapped?: boolean; limit?: number }) =>
-    http.get('/monitoring/readings', { params: params || {} }),
+  readings: (params?: {
+    point_no?: string
+    start_date?: string
+    end_date?: string
+    keyword?: string
+    mapped?: boolean
+    limit?: number
+    page?: number
+    page_size?: number
+  }) => http.get('/monitoring/readings', { params: params || {} }),
   unmapped: () => http.get('/monitoring/unmapped'),
   mappings: () => http.get('/monitoring/mappings'),
+  removeBatch: (id: number) => http.delete(`/monitoring/batches/${id}`),
   upsertMapping: (payload: { match_key: string; point_no: string; enabled: boolean }) =>
     http.post('/monitoring/mappings', payload),
   removeMapping: (id: number) => http.delete(`/monitoring/mappings/${id}`),
@@ -210,6 +219,8 @@ export const platformCheckApi = {
   }) => http.post<PlatformCheckSheet>('/monitoring/platform/online/check-sheets', payload),
   checkSheets: () => http.get<PlatformCheckSheet[]>('/monitoring/platform/check-sheets'),
   checkSheet: (id: number) => http.get<PlatformCheckSheetDetail>(`/monitoring/platform/check-sheets/${id}`),
+  removeCheckSheet: (id: number) => http.delete(`/monitoring/platform/check-sheets/${id}`),
+  removeCapture: (id: number) => http.delete(`/monitoring/platform/online/captures/${id}`),
 }
 
 export interface PlatformSlot {
@@ -234,6 +245,7 @@ export interface PlatformCheckSheet {
   is_formal: boolean
   status: string
   note?: string | null
+  reused?: boolean
   created_at: string
 }
 
