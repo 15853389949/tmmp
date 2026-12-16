@@ -183,6 +183,7 @@ export const monitoringApi = {
     start_date?: string
     end_date?: string
     keyword?: string
+    batch_id?: number
     mapped?: boolean
     limit?: number
     page?: number
@@ -191,6 +192,7 @@ export const monitoringApi = {
   trend: (params: {
     point_no: string
     bucket_minutes: number
+    batch_id: number
     start_date?: string
     end_date?: string
     keyword?: string

@@ -45,7 +45,18 @@
         <table class="tbl">
           <thead><tr><th scope="col">文件</th><th scope="col">导入时间</th><th scope="col" class="num">总行</th><th scope="col" class="num">映射</th><th scope="col" class="num">待映射</th><th scope="col" class="num">错误</th><th scope="col">模式</th><th scope="col">操作人</th><th scope="col">操作</th></tr></thead>
           <tbody>
-            <tr v-for="b in batches" :key="b.id">
+            <tr
+              v-for="b in batches"
+              :key="b.id"
+              class="cursor-pointer"
+              :class="{ 'row-active': selectedBatchId === b.id }"
+              tabindex="0"
+              role="button"
+              :aria-pressed="selectedBatchId === b.id"
+              @click="onSelectBatch(b.id)"
+              @keydown.enter="onSelectBatch(b.id)"
+              @keydown.space.prevent="onSelectBatch(b.id)"
+            >
               <td>{{ b.file_name }}</td>
               <td>{{ formatTime(b.created_at) }}</td>
               <td class="num">{{ b.total_rows }}</td>
@@ -55,7 +66,7 @@
               <td><span class="tag" :class="b.mode === 'overwrite' ? 'info' : 'gray'">{{ b.mode === 'overwrite' ? '覆盖' : '跳过' }}</span></td>
               <td>{{ b.created_by }}</td>
               <td>
-                <button v-if="auth.isAdmin" class="btn sm danger" @click="onDeleteBatch(b)">删除</button>
+                <button v-if="auth.isAdmin" class="btn sm danger" @click.stop="onDeleteBatch(b)">删除</button>
                 <span v-else class="muted small">—</span>
               </td>
             </tr>
@@ -145,63 +156,78 @@
     <!-- 监测明细 + 趋势图 -->
     <div class="card card-pad ledger">
       <div class="card-title-row">
-        <h3 class="card-title">监测明细（{{ readingTotal }}）</h3>
-        <button class="btn sm" @click="detailsExpanded = !detailsExpanded">
+        <h3 class="card-title">监测明细（{{ selectedBatchId ? readingTotal : 0 }}）</h3>
+        <button v-if="selectedBatchId" class="btn sm" @click="detailsExpanded = !detailsExpanded">
           {{ detailsExpanded ? '收起明细' : '展开明细' }}
         </button>
       </div>
-      <form class="inline-form filter-row" @submit.prevent="runReadingQuery">
+      <div class="inline-form filter-row batch-row">
         <div class="form-field">
-          <label>开始日期</label>
-          <input v-model="readingQuery.start_date" type="date" />
-        </div>
-        <div class="form-field">
-          <label>结束日期</label>
-          <input v-model="readingQuery.end_date" type="date" />
-        </div>
-        <div class="form-field">
-          <label>按测点筛选</label>
-          <select v-model="readingQuery.point_no" @change="loadTrend">
-            <option value="">全部测点（趋势需选择测点）</option>
-            <option v-for="p in points" :key="p.id" :value="p.point_no">{{ p.point_no }} · {{ p.location }}</option>
+          <label>历史数据文件</label>
+          <select :value="selectedBatchId" @change="onBatchSelect(Number(($event.target as HTMLSelectElement).value) || null)">
+            <option :value="null">请选择导入批次</option>
+            <option v-for="b in batches" :key="b.id" :value="b.id">{{ b.file_name }} · #{{ b.id }}</option>
           </select>
         </div>
-        <div class="form-field">
-          <label>关键字（房间/来源文件）</label>
-          <input v-model="readingQuery.keyword" placeholder="输入房间名称或文件名" />
+        <span class="muted small">明细与趋势图仅展示所选批次的数据。</span>
+      </div>
+
+      <div v-if="!selectedBatchId" class="empty batch-gate">请先选择导入批次，再查看该文件的监测明细与趋势图。</div>
+
+      <template v-if="selectedBatchId">
+        <form class="inline-form filter-row" @submit.prevent="runReadingQuery">
+          <div class="form-field">
+            <label>开始日期</label>
+            <input v-model="readingQuery.start_date" type="date" />
+          </div>
+          <div class="form-field">
+            <label>结束日期</label>
+            <input v-model="readingQuery.end_date" type="date" />
+          </div>
+          <div class="form-field">
+            <label>按测点筛选</label>
+            <select v-model="readingQuery.point_no" @change="loadTrend">
+              <option value="">全部测点（趋势需选择测点）</option>
+              <option v-for="p in points" :key="p.id" :value="p.point_no">{{ p.point_no }} · {{ p.location }}</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label>关键字（房间/来源文件）</label>
+            <input v-model="readingQuery.keyword" placeholder="输入房间名称或文件名" />
+          </div>
+          <button class="btn primary" type="submit" :disabled="loadingReadings">
+            {{ loadingReadings ? '查询中…' : '查询' }}
+          </button>
+          <button class="btn" type="button" @click="resetReadingQuery">重置</button>
+        </form>
+        <div class="chart-meta muted small">
+          趋势基于所选批次的完整查询范围 · {{ bucketLabel }}
         </div>
-        <button class="btn primary" type="submit" :disabled="loadingReadings">
-          {{ loadingReadings ? '查询中…' : '查询' }}
-        </button>
-        <button class="btn" type="button" @click="resetReadingQuery">重置</button>
-      </form>
-      <div class="chart-meta muted small">
-        趋势基于完整查询范围 · {{ bucketLabel }}
-      </div>
-      <div ref="chartShell" class="chart-shell">
-        <MonitorTrend :points="chartData" />
-      </div>
-      <div v-if="detailsExpanded" class="table-wrap mt-14">
-        <table class="tbl">
-          <thead><tr><th scope="col">测点</th><th scope="col">房间名称</th><th scope="col" class="num">温度</th><th scope="col">供暖状态</th><th scope="col">采集时间</th><th scope="col">来源文件</th></tr></thead>
-          <tbody>
-            <tr v-for="r in readings" :key="r.id">
-              <td><b>{{ r.point_no || '未映射' }}</b></td>
-              <td>{{ r.room_name }}</td>
-              <td class="num">{{ r.temp_value }}</td>
-              <td>{{ r.heat_status || '—' }}</td>
-              <td>{{ formatTime(r.collect_time) }}</td>
-              <td class="small muted">{{ r.source_file }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <div v-if="!readings.length" class="empty">当前条件下暂无监测数据</div>
-      </div>
-      <div v-if="detailsExpanded" class="pager">
-        <span class="muted small">第 {{ readingPage }} / {{ readingPageCount }} 页，共 {{ readingTotal }} 条</span>
-        <button class="btn sm" :disabled="readingPage <= 1 || loadingReadings" @click="loadReadings(readingPage - 1)">上一页</button>
-        <button class="btn sm" :disabled="readingPage >= readingPageCount || loadingReadings" @click="loadReadings(readingPage + 1)">下一页</button>
-      </div>
+        <div ref="chartShell" class="chart-shell">
+          <MonitorTrend :points="chartData" />
+        </div>
+        <div v-if="detailsExpanded" class="table-wrap mt-14">
+          <table class="tbl">
+            <thead><tr><th scope="col">测点</th><th scope="col">房间名称</th><th scope="col" class="num">温度</th><th scope="col">供暖状态</th><th scope="col">采集时间</th><th scope="col">来源文件</th></tr></thead>
+            <tbody>
+              <tr v-for="r in readings" :key="r.id">
+                <td><b>{{ r.point_no || '未映射' }}</b></td>
+                <td>{{ r.room_name }}</td>
+                <td class="num">{{ r.temp_value }}</td>
+                <td>{{ r.heat_status || '—' }}</td>
+                <td>{{ formatTime(r.collect_time) }}</td>
+                <td class="small muted">{{ r.source_file }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <div v-if="!readings.length" class="empty">当前条件下暂无监测数据</div>
+        </div>
+        <div v-if="detailsExpanded" class="pager">
+          <span class="muted small">第 {{ readingPage }} / {{ readingPageCount }} 页，共 {{ readingTotal }} 条</span>
+          <button class="btn sm" :disabled="readingPage <= 1 || loadingReadings" @click="loadReadings(readingPage - 1)">上一页</button>
+          <button class="btn sm" :disabled="readingPage >= readingPageCount || loadingReadings" @click="loadReadings(readingPage + 1)">下一页</button>
+        </div>
+      </template>
     </div>
 
     <!-- 平台检查：导入全量检查 -->
@@ -419,6 +445,7 @@ const forceImport = ref(false)
 const importing = ref(false)
 const importResult = ref<Batch | null>(null)
 
+const selectedBatchId = ref<number | null>(null)
 const readingQuery = reactive({ start_date: '', end_date: '', point_no: '', keyword: '' })
 const readingPage = ref(1)
 const readingPageSize = 50
@@ -527,13 +554,14 @@ async function loadAll() {
   batches.value = bt.data
   unmapped.value = um.data
   mappings.value = mp.data
-  if (!readingQuery.point_no && pt.data.length) {
-    readingQuery.point_no = pt.data[0].point_no
-  }
-  await loadTrend()
 }
 
 async function loadReadings(page = readingPage.value) {
+  if (!selectedBatchId.value) {
+    readings.value = []
+    readingTotal.value = 0
+    return
+  }
   loadingReadings.value = true
   try {
     const params = {
@@ -541,6 +569,7 @@ async function loadReadings(page = readingPage.value) {
       end_date: readingQuery.end_date || undefined,
       point_no: readingQuery.point_no || undefined,
       keyword: readingQuery.keyword || undefined,
+      batch_id: selectedBatchId.value,
       page,
       page_size: readingPageSize,
     }
@@ -567,7 +596,7 @@ function chooseBucketMinutes(): number {
 }
 
 async function loadTrend() {
-  if (!readingQuery.point_no) {
+  if (!selectedBatchId.value || !readingQuery.point_no) {
     trendData.value = []
     trendTotal.value = 0
     return
@@ -576,6 +605,7 @@ async function loadTrend() {
   try {
     const res = await monitoringApi.trend({
       point_no: readingQuery.point_no,
+      batch_id: selectedBatchId.value,
       bucket_minutes: trendBucketMinutes.value,
       start_date: readingQuery.start_date || undefined,
       end_date: readingQuery.end_date || undefined,
@@ -586,6 +616,32 @@ async function loadTrend() {
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '趋势数据加载失败')
   }
+}
+
+function clearMonitoringData() {
+  readings.value = []
+  trendData.value = []
+  readingTotal.value = 0
+  trendTotal.value = 0
+  readingPage.value = 1
+}
+
+async function activateBatch(batchId: number | null) {
+  selectedBatchId.value = batchId
+  clearMonitoringData()
+  if (!batchId) return
+  if (!readingQuery.point_no && points.value.length) {
+    readingQuery.point_no = points.value[0].point_no
+  }
+  await runReadingQuery()
+}
+
+function onBatchSelect(batchId: number | null) {
+  activateBatch(batchId)
+}
+
+function onSelectBatch(batchId: number) {
+  activateBatch(batchId)
 }
 
 async function runReadingQuery() {
@@ -612,7 +668,7 @@ async function onImport() {
     importResult.value = res.data
     toast.success('平台数据导入完成')
     await loadAll()
-    await loadReadings(1)
+    await activateBatch(res.data.id)
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '导入失败')
   } finally {
@@ -744,10 +800,13 @@ async function onDeleteBatch(batch: Batch) {
       checkSlots.value = []
       resetSlotSelections()
     }
+    if (selectedBatchId.value === batch.id) {
+      selectedBatchId.value = null
+      clearMonitoringData()
+    }
     toast.success('导入批次已删除')
     await loadAll()
     await loadPlatformChecks()
-    await loadReadings(1)
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '删除失败')
   }
@@ -902,13 +961,12 @@ onMounted(async () => {
       const width = entries[0]?.contentRect.width
       if (width && Math.abs(width - chartWidth.value) > 30) {
         chartWidth.value = width
-        if (readingQuery.point_no) loadTrend()
+        if (selectedBatchId.value && readingQuery.point_no) loadTrend()
       }
     })
     chartObserver.observe(chartShell.value)
   }
   await loadAll()
-  await loadReadings(1)
   loadPlatformChecks()
 })
 
@@ -930,6 +988,8 @@ onBeforeUnmount(() => {
 .slot-picker .form-field { width: 100%; }
 .card-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .chart-row { margin-top: 10px; }
+.batch-row { margin-bottom: 12px; }
+.batch-gate { padding: 24px 12px; }
 .chart-meta { margin: 10px 0 2px; }
 .chart-shell { width: 100%; max-width: 900px; }
 .pager { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 12px; }

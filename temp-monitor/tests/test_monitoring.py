@@ -327,3 +327,39 @@ def test_api_readings_pagination_filters_and_batch_delete(client, seeded_points)
 
     assert client.delete(f"/api/v1/monitoring/batches/{batch.id}", headers=h).status_code == 204
     assert client.get("/api/v1/monitoring/readings", headers=h).json() == []
+
+    other = MonitorBatch(
+        file_name="另一批.xls",
+        file_hash="pagination-other-batch",
+        total_rows=1,
+        mapped_rows=1,
+        unmapped_rows=0,
+        error_rows=0,
+        mode="skip",
+        created_by="test",
+    )
+    db.add(other)
+    db.flush()
+    db.add(
+        MonitorReading(
+            batch_id=other.id,
+            point_id=point.id,
+            room_name="另一批商铺",
+            temp_value=Decimal("21.00"),
+            collect_time=datetime(2026, 12, 8, 9),
+            source_file=other.file_name,
+            is_mapped=True,
+            created_by="test",
+        )
+    )
+    db.commit()
+    scoped = client.get("/api/v1/monitoring/readings", params={"batch_id": other.id}, headers=h)
+    assert scoped.status_code == 200 and len(scoped.json()) == 1
+    assert scoped.json()[0]["room_name"] == "另一批商铺"
+    scoped_trend = client.get(
+        "/api/v1/monitoring/readings/trend",
+        params={"point_no": "T01", "bucket_minutes": 60, "batch_id": other.id},
+        headers=h,
+    )
+    assert scoped_trend.status_code == 200 and scoped_trend.json()["total_rows"] == 1
+    assert client.get("/api/v1/monitoring/readings", params={"batch_id": 999999}, headers=h).status_code == 400

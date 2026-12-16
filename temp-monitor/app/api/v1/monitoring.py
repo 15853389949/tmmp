@@ -99,6 +99,7 @@ def remove_batch(
 def monitor_reading_trend(
     point_no: str,
     bucket_minutes: int = 60,
+    batch_id: int | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     keyword: str | None = None,
@@ -106,7 +107,7 @@ def monitor_reading_trend(
     _: CurrentUser = Depends(get_current_user),
 ):
     try:
-        return trend_by_point(db, point_no, bucket_minutes, start_date, end_date, keyword)
+        return trend_by_point(db, point_no, bucket_minutes, batch_id, start_date, end_date, keyword)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -120,6 +121,7 @@ def list_monitor_readings(
     start_date: date | None = None,
     end_date: date | None = None,
     keyword: str | None = None,
+    batch_id: int | None = None,
     mapped: bool | None = None,
     limit: int = 500,
     page: int | None = None,
@@ -136,6 +138,11 @@ def list_monitor_readings(
             MonitorBatch.is_deleted.is_(False),
         )
     )
+    if batch_id is not None:
+        batch = db.get(MonitorBatch, batch_id)
+        if batch is None or batch.is_deleted:
+            raise HTTPException(status_code=400, detail="导入批次不存在")
+        q = q.where(MonitorReading.batch_id == batch_id)
     if point_no:
         point = db.scalar(select(Point).where(Point.point_no == point_no, Point.is_deleted.is_(False)))
         if point is None:

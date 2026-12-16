@@ -210,6 +210,7 @@ def trend_by_point(
     db: Session,
     point_no: str,
     bucket_minutes: int,
+    batch_id: int | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     keyword: str | None = None,
@@ -217,6 +218,10 @@ def trend_by_point(
     """按时间桶聚合单个测点的完整查询结果，供趋势图使用。"""
     if bucket_minutes <= 0 or bucket_minutes > 43200:
         raise ValueError("bucket_minutes 必须在 1 到 43200 之间")
+    if batch_id is not None:
+        batch = db.get(MonitorBatch, batch_id)
+        if batch is None or batch.is_deleted:
+            raise ValueError("导入批次不存在")
     point = db.scalar(select(Point).where(Point.point_no == point_no, Point.is_deleted.is_(False)))
     if point is None:
         raise ValueError("测点不存在或已停用")
@@ -230,6 +235,8 @@ def trend_by_point(
             MonitorBatch.is_deleted.is_(False),
         )
     )
+    if batch_id is not None:
+        q = q.where(MonitorReading.batch_id == batch_id)
     if start_date:
         q = q.where(MonitorReading.collect_time >= datetime.combine(start_date, datetime.min.time()))
     if end_date:
