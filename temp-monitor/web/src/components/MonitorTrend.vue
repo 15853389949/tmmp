@@ -31,7 +31,11 @@ interface TrendPoint {
   max_temp: string | number
   sample_count: number
 }
-const props = defineProps<{ points: TrendPoint[] }>()
+const props = defineProps<{
+  points: TrendPoint[]
+  rangeStart?: string | null
+  rangeEnd?: string | null
+}>()
 
 const W = 560
 const H = 180
@@ -40,14 +44,18 @@ const plotW = W - PAD.l - PAD.r
 const plotH = H - PAD.t - PAD.b
 const shell = ref<HTMLElement | null>(null)
 
+function parseTime(value?: string | null): number | null {
+  if (!value) return null
+  const stamp = new Date(value.replace(' ', 'T')).getTime()
+  return Number.isFinite(stamp) ? stamp : null
+}
+
 const sorted = computed(() =>
   [...props.points]
-    .map((p) => ({
-      ...p,
-      t: new Date(p.bucket_time.replace(' ', 'T')).getTime(),
-      n: Number(p.avg_temp),
-    }))
-    .filter((p) => Number.isFinite(p.n) && Number.isFinite(p.t))
+    .map((p) => ({ ...p, t: parseTime(p.bucket_time), n: Number(p.avg_temp) }))
+    .filter((p): p is TrendPoint & { t: number; n: number } =>
+      Number.isFinite(p.n) && p.t !== null,
+    )
     .sort((a, b) => a.t - b.t),
 )
 const minT = computed(() => Math.floor(Math.min(0, ...sorted.value.map((p) => p.n)) / 5) * 5)
@@ -59,12 +67,30 @@ const ticks = computed(() => {
 function yAt(v: number) {
   return PAD.t + ((maxT.value - v) / (maxT.value - minT.value || 1)) * plotH
 }
-function xAt(i: number) {
-  return sorted.value.length === 1 ? PAD.l + plotW / 2 : PAD.l + (i * plotW) / (sorted.value.length - 1)
+
+const bounds = computed(() => {
+  const times = sorted.value.map((p) => p.t)
+  let start = parseTime(props.rangeStart)
+  let end = parseTime(props.rangeEnd)
+  if (start === null || end === null || end <= start) {
+    if (!times.length) return null
+    start = Math.min(...times)
+    end = Math.max(...times)
+  }
+  if (end === start) return { start: start - 43200000, end: end + 43200000 }
+  return { start, end }
+})
+
+function xAtTime(t: number) {
+  const range = bounds.value
+  if (!range) return W / 2
+  const ratio = (t - range.start) / (range.end - range.start)
+  return PAD.l + Math.max(0, Math.min(1, ratio)) * plotW
 }
+
 const pts = computed(() =>
-  sorted.value.map((p, i) => ({
-    x: xAt(i),
+  sorted.value.map((p) => ({
+    x: xAtTime(p.t),
     y: yAt(p.n),
     label: formatTime(p.bucket_time).slice(5, 16),
     temp: p.avg_temp,
@@ -75,16 +101,32 @@ const pts = computed(() =>
 )
 const linePoints = computed(() => pts.value.map((p) => `${p.x},${p.y}`).join(' '))
 const xTicks = computed(() => {
-  const total = pts.value.length
-  if (!total) return []
-  const count = Math.min(5, total)
-  const indexes = Array.from({ length: count }, (_, i) => Math.round((i * (total - 1)) / (count - 1 || 1)))
-  return [...new Set(indexes)].map((i) => ({
-    key: `x-${i}`,
-    x: pts.value[i].x,
-    label: pts.value[i].label,
-    anchor: i === 0 ? 'start' : i === total - 1 ? 'end' : 'middle',
-  }))
+  const range = bounds.value
+  if (!range || !pts.value.length) return []
+  const count = 7
+  const span = range.end - range.start
+  const spanDays = span / 86400000
+  const label = (stamp: number) => {
+    const d = new Date(stamp)
+    const mm = String(d.getMonth() + 1).padStart(2, '0')
+    const dd = String(d.getDate()).padStart(2, '0')
+    if (spanDays <= 2) {
+      const hh = String(d.getHours()).padStart(2, '0')
+      const mi = String(d.getMinutes()).padStart(2, '0')
+      return `${mm}-${dd} ${hh}:${mi}`
+    }
+    if (spanDays <= 60) return `${mm}-${dd}`
+    return `${d.getFullYear()}-${mm}`
+  }
+  return Array.from({ length: count }, (_, i) => {
+    const stamp = range.start + (span * i) / (count - 1)
+    return {
+      key: `x-${i}`,
+      x: xAtTime(stamp),
+      label: label(stamp),
+      anchor: i === 0 ? 'start' : i === count - 1 ? 'end' : 'middle',
+    }
+  })
 })
 </script>
 

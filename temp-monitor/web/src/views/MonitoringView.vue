@@ -11,6 +11,16 @@
       <b>数据边界说明：</b>本页面所有温度均来自平台导出文件，仅作人工测温的参考与佐证；达标率与结算仍以「测温录入」的人工记录为唯一依据。
     </div>
 
+    <nav class="module-nav" aria-label="平台监测功能模块">
+      <button v-for="m in modules" :key="m.key" type="button" :class="{ active: activeModule === m.key }" @click="activeModule = m.key">
+        {{ m.label }}
+        <span v-if="m.key === 'mapping' && unmapped.length" class="nav-badge">{{ unmapped.length }}</span>
+        <span v-else-if="m.key === 'online' && captures.length" class="nav-badge">{{ captures.length }}</span>
+        <span v-else-if="m.key === 'checkSheets' && checkSheets.length" class="nav-badge">{{ checkSheets.length }}</span>
+      </button>
+    </nav>
+
+    <template v-if="activeModule === 'import'">
     <!-- 导入区 -->
     <div class="card card-pad">
       <h3 class="card-title">导入平台导出文件</h3>
@@ -39,14 +49,15 @@
 
     <!-- 批次概览 -->
     <div class="card card-pad ledger">
-      <h3 class="card-title">导入批次（{{ batches.length }}）</h3>
-      <div v-if="!batches.length" class="empty">暂无导入记录</div>
+      <h3 class="card-title">导入批次（{{ fileBatches.length }}）</h3>
+      <p class="muted small">此处仅显示 Excel/CSV 文件导入批次；在线读取记录请在“在线时点读取”相关区域查看。</p>
+      <div v-if="!fileBatches.length" class="empty">暂无文件导入记录</div>
       <div v-else class="table-wrap">
         <table class="tbl">
           <thead><tr><th scope="col">文件</th><th scope="col">导入时间</th><th scope="col" class="num">总行</th><th scope="col" class="num">映射</th><th scope="col" class="num">待映射</th><th scope="col" class="num">错误</th><th scope="col">模式</th><th scope="col">操作人</th><th scope="col">操作</th></tr></thead>
           <tbody>
             <tr
-              v-for="b in batches"
+              v-for="b in fileBatches"
               :key="b.id"
               class="cursor-pointer"
               :class="{ 'row-active': selectedBatchId === b.id }"
@@ -75,6 +86,15 @@
       </div>
     </div>
 
+    <div class="card card-pad compact-card">
+      <div class="card-title-row">
+        <span class="muted small">待映射房间：{{ unmapped.length }} 个</span>
+        <button class="btn sm" @click="activeModule = 'mapping'">前往测点映射</button>
+      </div>
+    </div>
+    </template>
+
+    <template v-if="activeModule === 'mapping'">
     <!-- 待映射区 -->
     <div class="card card-pad ledger" v-if="unmapped.length">
       <h3 class="card-title">待映射房间（{{ unmapped.length }}）</h3>
@@ -153,6 +173,9 @@
       </div>
     </div>
 
+    </template>
+
+    <template v-if="activeModule === 'dataView'">
     <!-- 监测明细 + 趋势图 -->
     <div class="card card-pad ledger">
       <div class="card-title-row">
@@ -165,11 +188,13 @@
         <div class="form-field">
           <label>历史数据文件</label>
           <select :value="selectedBatchId" @change="onBatchSelect(Number(($event.target as HTMLSelectElement).value) || null)">
-            <option :value="null">请选择导入批次</option>
-            <option v-for="b in batches" :key="b.id" :value="b.id">{{ b.file_name }} · #{{ b.id }}</option>
+            <option :value="null">请选择批次</option>
+            <option v-for="b in batches" :key="b.id" :value="b.id">
+              {{ b.file_name }} · #{{ b.id }} · {{ originLabel(b.origin) }}
+            </option>
           </select>
         </div>
-        <span class="muted small">明细与趋势图仅展示所选批次的数据。</span>
+        <span class="muted small">明细与趋势图仅展示所选批次的数据，包含文件导入与在线读取。</span>
       </div>
 
       <div v-if="!selectedBatchId" class="empty batch-gate">请先选择导入批次，再查看该文件的监测明细与趋势图。</div>
@@ -204,7 +229,11 @@
           趋势基于所选批次的完整查询范围 · {{ bucketLabel }}
         </div>
         <div ref="chartShell" class="chart-shell">
-          <MonitorTrend :points="chartData" />
+          <MonitorTrend
+            :points="chartData"
+            :range-start="trendRangeStart"
+            :range-end="trendRangeEnd"
+          />
         </div>
         <div v-if="detailsExpanded" class="table-wrap mt-14">
           <table class="tbl">
@@ -230,15 +259,20 @@
       </template>
     </div>
 
-    <!-- 平台检查：导入全量检查 -->
+    </template>
+
+    <template v-if="activeModule === 'import'">
     <div class="card card-pad ledger">
-      <h3 class="card-title">平台检查 · 导入全量检查</h3>
+      <div class="card-title-row">
+        <h3 class="card-title">平台导入数据检查</h3>
+        <span class="tag info">导入文件</span>
+      </div>
       <div class="inline-form filter-row">
         <div class="form-field">
           <label>导入批次</label>
           <select v-model="checkBatchId">
-            <option value="">请选择批次</option>
-            <option v-for="b in batches" :key="b.id" :value="b.id">{{ b.file_name }} · #{{ b.id }}</option>
+            <option value="">请选择文件批次</option>
+            <option v-for="b in fileBatches" :key="b.id" :value="b.id">{{ b.file_name }} · #{{ b.id }}</option>
           </select>
         </div>
         <div class="form-field">
@@ -258,98 +292,120 @@
         <b>{{ importCheckReport.incomplete_slots }}</b> 个；达标行 {{ importCheckReport.qualified_rows }}，不达标行
         <b>{{ importCheckReport.unqualified_rows }}</b>。天数不完整不影响导入结果；达标统计仅含营业时段数据。
       </div>
-    </div>
-
-    <!-- 平台检查：导入时点抽查 -->
-    <div class="card card-pad ledger" v-if="checkSlots.length">
-      <h3 class="card-title">导入时点抽查（日期 + 营业时点，共 3 组）</h3>
-      <div class="slot-grid">
-        <div v-for="(sel, index) in slotSelections" :key="index" class="slot-picker">
-          <label class="form-field">
-            <span>日期 {{ index + 1 }}</span>
-            <input v-model="sel.date" type="date" @change="onSlotSelectionChange(index)" />
-          </label>
-          <label class="form-field">
-            <span>营业时点</span>
-            <select v-model="sel.time" @change="onSlotSelectionChange(index)">
-              <option v-for="t in presetTimes" :key="t" :value="t">{{ t }}</option>
-            </select>
-          </label>
-          <span class="muted small">{{ matchedSlotLabel(index) }}</span>
+      <template v-if="checkBatchId && checkSlots.length">
+        <h4 class="section-subtitle">选择 3 个完整时点生成检查单</h4>
+        <div class="slot-grid">
+          <div v-for="(sel, index) in slotSelections" :key="index" class="slot-picker">
+            <label class="form-field">
+              <span>日期 {{ index + 1 }}</span>
+              <input v-model="sel.date" type="date" @change="onSlotSelectionChange(index)" />
+            </label>
+            <label class="form-field">
+              <span>营业时点</span>
+              <select v-model="sel.time" @change="onSlotSelectionChange(index)">
+                <option v-for="t in presetTimes" :key="t" :value="t">{{ t }}</option>
+              </select>
+            </label>
+            <span class="muted small">{{ matchedSlotLabel(index) }}</span>
+          </div>
         </div>
-      </div>
-      <div class="form-actions">
-        <button class="btn primary" :disabled="!canCreateImportSheet || creatingSheet" @click="createImportSheet">
-          {{ creatingSheet ? '生成中…' : '生成平台检查单' }}
-        </button>
-        <span class="muted small">系统按日期+时点匹配该批次最接近的真实完整截面；检查单不进入考核结算。</span>
-      </div>
-    </div>
-
-    <!-- 平台检查：账号与在线读取 -->
-    <div class="card card-pad ledger" v-if="auth.isAdmin">
-      <h3 class="card-title">平台账号配置</h3>
-      <div class="inline-form filter-row">
-        <div class="form-field">
-          <label>平台账号</label>
-          <input v-model="credentialForm.username" placeholder="平台登录账号" />
-        </div>
-        <div class="form-field">
-          <label>平台密码</label>
-          <input v-model="credentialForm.password" type="password" placeholder="本地加密保存" />
-        </div>
-        <button class="btn" :disabled="savingCredential" @click="saveCredential">
-          {{ savingCredential ? '保存中…' : '保存凭据' }}
-        </button>
-        <span v-if="credential" class="muted small">当前账号：{{ credential.username }}</span>
-      </div>
-    </div>
-
-    <div class="card card-pad ledger" v-if="auth.isAdmin">
-      <h3 class="card-title">在线时点读取</h3>
-      <div class="inline-form filter-row">
-        <div class="form-field">
-          <label>日期+时间</label>
-          <input v-model="captureForm.requested_time" type="datetime-local" />
-        </div>
-        <div class="form-field">
-          <label>供能季</label>
-          <select v-model="captureForm.season">
-            <option value="">自动判断</option>
-            <option value="heating">冬季/供热</option>
-            <option value="cooling">夏季/供冷</option>
-          </select>
-        </div>
-        <div class="form-field">
-          <label>验证码（可选）</label>
-          <input v-model="captureForm.captcha" placeholder="自动识别失败时填写" />
-        </div>
-        <button class="btn primary" :disabled="!captureForm.requested_time || capturing" @click="runOnlineCapture">
-          {{ capturing ? '读取中…' : '读取并保存' }}
-        </button>
-      </div>
-      <div class="table-wrap mt-14" v-if="captures.length">
-        <table class="tbl">
-          <thead><tr><th scope="col">选择</th><th scope="col">请求时点</th><th scope="col">状态</th><th scope="col">说明</th><th scope="col">验证码</th><th scope="col">操作</th></tr></thead>
-          <tbody>
-            <tr v-for="c in captures" :key="c.id">
-              <td><input type="checkbox" :value="c.id" v-model="selectedCaptureIds" :disabled="!!c.sheet_id" /></td>
-              <td>{{ formatTime(c.requested_time) }}</td>
-              <td>{{ c.status }}</td>
-              <td>{{ c.message || '—' }}</td>
-              <td>{{ c.captcha_mode }}</td>
-              <td><button class="btn sm danger" @click="onDeleteCapture(c)">删除</button></td>
-            </tr>
-          </tbody>
-        </table>
         <div class="form-actions">
-          <button class="btn primary" :disabled="selectedCaptureIds.length !== 3 || creatingOnlineSheet" @click="createOnlineSheet">
-            {{ creatingOnlineSheet ? '生成中…' : '按3次读取生成检查单' }}
+          <button class="btn primary" :disabled="!auth.isAdmin || !canCreateImportSheet || creatingSheet" @click="createImportSheet()">
+            {{ creatingSheet ? '生成中…' : '按导入文件生成检查单' }}
+          </button>
+          <span class="muted small">系统按日期+时点匹配该批次最接近的真实完整截面。</span>
+        </div>
+      </template>
+      <div v-else class="empty">请选择文件批次并执行全量检查，然后选择 3 个完整时点。</div>
+    </div>
+    </template>
+
+    <template v-if="activeModule === 'online'">
+      <div class="card card-pad compact-card" v-if="auth.isAdmin">
+        <div class="card-title-row">
+          <span class="muted small">平台账号：{{ credential?.username || '未配置' }}</span>
+          <button class="btn sm" @click="credentialExpanded = !credentialExpanded">
+            {{ credentialExpanded ? '收起配置' : '配置账号' }}
+          </button>
+        </div>
+        <div v-if="credentialExpanded" class="inline-form filter-row mt-14">
+          <div class="form-field">
+            <label>平台账号</label>
+            <input v-model="credentialForm.username" placeholder="平台登录账号" />
+          </div>
+          <div class="form-field">
+            <label>平台密码</label>
+            <input v-model="credentialForm.password" type="password" placeholder="本地加密保存" />
+          </div>
+          <button class="btn" :disabled="savingCredential" @click="saveCredential">
+            {{ savingCredential ? '保存中…' : '保存凭据' }}
           </button>
         </div>
       </div>
-    </div>
 
+      <div class="card card-pad ledger" v-if="auth.isAdmin">
+        <h3 class="card-title">在线时点读取</h3>
+        <div class="inline-form filter-row">
+          <div class="form-field">
+            <label>日期+时间</label>
+            <input v-model="captureForm.requested_time" type="datetime-local" />
+          </div>
+          <div class="form-field">
+            <label>供能季</label>
+            <select v-model="captureForm.season">
+              <option value="">自动判断</option>
+              <option value="heating">冬季/供热</option>
+              <option value="cooling">夏季/供冷</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label>验证码（可选）</label>
+            <input v-model="captureForm.captcha" placeholder="自动识别失败时填写" />
+          </div>
+          <button class="btn primary" :disabled="!captureForm.requested_time || capturing" @click="runOnlineCapture">
+            {{ capturing ? '读取中…' : '读取并保存' }}
+          </button>
+        </div>
+      </div>
+
+      <div class="card card-pad ledger">
+        <div class="card-title-row">
+          <h3 class="card-title">平台在线数据检查</h3>
+          <span class="tag info">在线读取</span>
+        </div>
+        <p class="muted small">从 3 次成功在线读取记录中生成检查单；系统会跨来源检查同一供能季与同一组时点是否已有检查单。</p>
+        <div v-if="!auth.isAdmin" class="empty">仅管理员可进行在线读取并生成检查单。</div>
+        <template v-else-if="!captures.length">
+          <div class="empty">暂无在线读取记录，请先在上方执行读取。</div>
+        </template>
+        <template v-else>
+          <div class="table-wrap">
+            <table class="tbl">
+              <thead><tr><th>选择</th><th>请求时点</th><th>状态</th><th>说明</th><th>验证码</th><th>检查单</th><th>操作</th></tr></thead>
+              <tbody>
+                <tr v-for="c in captures" :key="c.id">
+                  <td><input type="checkbox" :value="c.id" v-model="selectedCaptureIds" :disabled="!!c.sheet_id" /></td>
+                  <td>{{ formatTime(c.requested_time) }}</td>
+                  <td>{{ c.status }}</td>
+                  <td>{{ c.message || '—' }}</td>
+                  <td>{{ c.captcha_mode }}</td>
+                  <td>{{ c.sheet_id ? `#${c.sheet_id}` : '未生成' }}</td>
+                  <td><button class="btn sm danger" @click="onDeleteCapture(c)">删除</button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="form-actions">
+            <button class="btn primary" :disabled="selectedCaptureIds.length !== 3 || creatingOnlineSheet" @click="createOnlineSheet()">
+              {{ creatingOnlineSheet ? '生成中…' : '按3次在线读取生成检查单' }}
+            </button>
+            <span class="muted small">已选择 {{ selectedCaptureIds.length }} / 3；同一组时点已有不同证据时将提示冲突。</span>
+          </div>
+        </template>
+      </div>
+    </template>
+
+    <template v-if="activeModule === 'checkSheets'">
     <!-- 平台检查单 -->
     <div class="card card-pad ledger">
       <h3 class="card-title">平台检查单（{{ checkSheets.length }}）</h3>
@@ -375,7 +431,7 @@
           </tbody>
         </table>
       </div>
-      <div v-if="sheetDetail" class="sheet-detail">
+      <div v-if="sheetDetail" ref="sheetDetailRef" class="sheet-detail">
         <div class="card-title-row">
           <h4>检查单 #{{ sheetDetail.id }} · {{ sheetDetail.business_start }}–{{ sheetDetail.business_end }}</h4>
           <button class="btn sm" @click="sheetDetailExpanded = !sheetDetailExpanded">
@@ -400,11 +456,12 @@
         </div>
       </div>
     </div>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   monitoringApi,
   platformCheckApi,
@@ -425,7 +482,7 @@ import type { ToolbarAction } from '@/components/action-toolbar'
 import MonitorTrend from '@/components/MonitorTrend.vue'
 
 interface Point { id: number; point_no: string; location: string }
-interface Batch { id: number; file_name: string; total_rows: number; mapped_rows: number; unmapped_rows: number; error_rows: number; mode: string; created_by: string; created_at: string }
+interface Batch { id: number; file_name: string; total_rows: number; mapped_rows: number; unmapped_rows: number; error_rows: number; mode: string; origin: 'file' | 'online'; created_by: string; created_at: string }
 interface MonitorRow { id: number; batch_id: number; point_id: number | null; point_no: string; room_name: string; temp_value: string | null; heat_status: string | null; collect_time: string; source_file: string; is_mapped: boolean }
 interface Mapping { id: number; match_key: string; point_no: string; source: string; enabled: boolean }
 
@@ -454,6 +511,8 @@ const loadingReadings = ref(false)
 const detailsExpanded = ref(false)
 const trendData = ref<MonitorTrendPoint[]>([])
 const trendBucketMinutes = ref(60)
+const trendRangeStart = ref<string | null>(null)
+const trendRangeEnd = ref<string | null>(null)
 const trendTotal = ref(0)
 const chartShell = ref<HTMLElement | null>(null)
 const chartWidth = ref(560)
@@ -499,6 +558,7 @@ const presetTimes = computed(() => {
 })
 
 const credential = ref<PlatformCredential | null>(null)
+const credentialExpanded = ref(false)
 const credentialForm = reactive({ username: '', password: '' })
 const savingCredential = ref(false)
 const captureForm = reactive({ requested_time: '', season: '', captcha: '' })
@@ -510,7 +570,18 @@ const creatingOnlineSheet = ref(false)
 const checkSheets = ref<PlatformCheckSheet[]>([])
 const sheetDetail = ref<PlatformCheckSheetDetail | null>(null)
 const sheetDetailExpanded = ref(true)
+const sheetDetailRef = ref<HTMLElement | null>(null)
+type ModuleKey = 'import' | 'mapping' | 'dataView' | 'online' | 'checkSheets'
+const modules: { key: ModuleKey; label: string }[] = [
+  { key: 'import', label: '数据导入' },
+  { key: 'mapping', label: '测点映射' },
+  { key: 'dataView', label: '数据查看' },
+  { key: 'online', label: '在线检查' },
+  { key: 'checkSheets', label: '检查单' },
+]
+const activeModule = ref<ModuleKey>('import')
 
+const fileBatches = computed(() => batches.value.filter((b) => b.origin === 'file'))
 const readingPageCount = computed(() => Math.max(1, Math.ceil(readingTotal.value / readingPageSize)))
 const selectedSlots = computed(() =>
   slotSelections.value.map((sel) => matchedSlot(sel)).filter((v): v is string => !!v),
@@ -587,17 +658,20 @@ async function loadReadings(page = readingPage.value) {
 
 function chooseBucketMinutes(): number {
   const buckets = [30, 60, 180, 360, 720, 1440, 10080, 43200]
-  const targetLabels = Math.max(8, Math.min(20, Math.floor(chartWidth.value / 48)))
+  const targetLabels = Math.max(6, Math.min(14, Math.floor(chartWidth.value / 72)))
   const start = readingQuery.start_date ? new Date(`${readingQuery.start_date}T00:00:00`).getTime() : null
   const end = readingQuery.end_date ? new Date(`${readingQuery.end_date}T00:00:00`).getTime() : null
   const days = start !== null && end !== null && end >= start ? Math.round((end - start) / 86400000) + 1 : 2
   const roughMinutes = (days * 1440) / targetLabels
-  return buckets.find((value) => value >= roughMinutes) ?? buckets[buckets.length - 1]
+  const maxBucket = days <= 31 ? 1440 : 43200
+  return buckets.find((value) => value >= roughMinutes && value <= maxBucket) ?? maxBucket
 }
 
 async function loadTrend() {
   if (!selectedBatchId.value || !readingQuery.point_no) {
     trendData.value = []
+    trendRangeStart.value = null
+    trendRangeEnd.value = null
     trendTotal.value = 0
     return
   }
@@ -612,6 +686,8 @@ async function loadTrend() {
       keyword: readingQuery.keyword || undefined,
     })
     trendData.value = res.data.points
+    trendRangeStart.value = res.data.range_start ?? null
+    trendRangeEnd.value = res.data.range_end ?? null
     trendTotal.value = res.data.total_rows
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '趋势数据加载失败')
@@ -621,6 +697,8 @@ async function loadTrend() {
 function clearMonitoringData() {
   readings.value = []
   trendData.value = []
+  trendRangeStart.value = null
+  trendRangeEnd.value = null
   readingTotal.value = 0
   trendTotal.value = 0
   readingPage.value = 1
@@ -739,6 +817,10 @@ async function onDeleteMap(m: Mapping) {
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '删除失败')
   }
+}
+
+function originLabel(origin: Batch['origin']): string {
+  return origin === 'online' ? '在线读取' : '文件导入'
 }
 
 function slotDate(value: string): string {
@@ -877,7 +959,34 @@ async function runImportCheck() {
   }
 }
 
-async function createImportSheet() {
+async function handleCheckSheetError(error: unknown, retry: () => Promise<void>) {
+  const message = error instanceof Error ? error.message : '检查单生成失败'
+  if (!message.startsWith('证据冲突')) {
+    toast.error(message)
+    return
+  }
+  const ok = await confirm.ask({
+    title: '证据冲突',
+    message: `${message}\n是否仍按当前证据生成一份新版本检查单？`,
+    confirmText: '生成新版本',
+    danger: true,
+  })
+  if (ok) {
+    await retry()
+    return
+  }
+  toast.success('已取消生成新版本')
+}
+
+async function focusGeneratedSheet(sheetId: number) {
+  activeModule.value = 'checkSheets'
+  await loadPlatformChecks()
+  await openSheet(sheetId)
+  await nextTick()
+  sheetDetailRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+async function createImportSheet(allowConflict = false) {
   if (!checkBatchId.value || !canCreateImportSheet.value) return
   creatingSheet.value = true
   try {
@@ -885,11 +994,12 @@ async function createImportSheet() {
       source_batch_id: Number(checkBatchId.value),
       slot_times: selectedSlots.value,
       season: checkSeason.value || undefined,
+      allow_conflict: allowConflict,
     })
     toast.success(res.data.reused ? '已存在相同检查单，直接复用' : '平台检查单已生成')
-    await loadPlatformChecks()
+    await focusGeneratedSheet(res.data.id)
   } catch (e) {
-    toast.error(e instanceof Error ? e.message : '检查单生成失败')
+    await handleCheckSheetError(e, () => createImportSheet(true))
   } finally {
     creatingSheet.value = false
   }
@@ -927,19 +1037,20 @@ async function runOnlineCapture() {
   }
 }
 
-async function createOnlineSheet() {
+async function createOnlineSheet(allowConflict = false) {
   if (selectedCaptureIds.value.length !== 3) return
   creatingOnlineSheet.value = true
   try {
     const res = await platformCheckApi.createFromOnline({
       capture_ids: selectedCaptureIds.value,
       season: captureForm.season || undefined,
+      allow_conflict: allowConflict,
     })
     toast.success(res.data.reused ? '已存在相同检查单，直接复用' : '在线检查单已生成')
     selectedCaptureIds.value = []
-    await loadPlatformChecks()
+    await focusGeneratedSheet(res.data.id)
   } catch (e) {
-    toast.error(e instanceof Error ? e.message : '检查单生成失败')
+    await handleCheckSheetError(e, () => createOnlineSheet(true))
   } finally {
     creatingOnlineSheet.value = false
   }
@@ -954,18 +1065,37 @@ async function openSheet(id: number) {
   }
 }
 
-onMounted(async () => {
-  if (chartShell.value) {
-    chartWidth.value = chartShell.value.clientWidth || 560
-    chartObserver = new ResizeObserver((entries) => {
-      const width = entries[0]?.contentRect.width
-      if (width && Math.abs(width - chartWidth.value) > 30) {
-        chartWidth.value = width
-        if (selectedBatchId.value && readingQuery.point_no) loadTrend()
-      }
-    })
-    chartObserver.observe(chartShell.value)
+async function setupChartObserver() {
+  chartObserver?.disconnect()
+  chartObserver = null
+  await nextTick()
+  const shell = chartShell.value
+  if (!shell) return
+  const width = shell.clientWidth || 560
+  if (Math.abs(width - chartWidth.value) > 4) {
+    chartWidth.value = width
+    if (selectedBatchId.value && readingQuery.point_no) loadTrend()
   }
+  chartObserver = new ResizeObserver((entries) => {
+    const nextWidth = entries[0]?.contentRect.width
+    if (nextWidth && Math.abs(nextWidth - chartWidth.value) > 8) {
+      chartWidth.value = nextWidth
+      if (selectedBatchId.value && readingQuery.point_no) loadTrend()
+    }
+  })
+  chartObserver.observe(shell)
+}
+
+watch([selectedBatchId, activeModule], ([batchId, module]) => {
+  if (batchId && module === 'dataView') {
+    void setupChartObserver()
+  } else {
+    chartObserver?.disconnect()
+    chartObserver = null
+  }
+})
+
+onMounted(async () => {
   await loadAll()
   loadPlatformChecks()
 })
@@ -996,4 +1126,10 @@ onBeforeUnmount(() => {
 .form-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .sheet-detail { margin-top: 16px; border-top: 1px solid var(--line, #c9e3e1); padding-top: 12px; }
 .compact-tbl { margin-top: 6px; font-size: 12px; }
+.module-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 18px; padding: 6px; border: 1px solid var(--line, #c9e3e1); border-radius: 8px; background: var(--cool-light, #f3fbfa); position: sticky; top: 0; z-index: 5; }
+.module-nav button { border: 0; border-radius: 5px; padding: 8px 14px; background: transparent; color: var(--ink-2); cursor: pointer; font-size: 13px; }
+.module-nav button.active { background: var(--cool, #16857b); color: #fff; }
+.nav-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 10px; background: rgba(255,255,255,0.28); font-size: 11px; }
+.compact-card { padding-top: 12px; padding-bottom: 12px; }
+.section-subtitle { margin: 16px 0 8px; font-size: 14px; }
 </style>

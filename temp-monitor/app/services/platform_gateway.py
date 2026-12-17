@@ -19,10 +19,15 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from app.services.monitor_importer import coerce_collect_time
+
 BASE_URL = "http://218.58.124.158:8060"
 AUTH_PREFIX = "/AuthManager/"
 DATA_PREFIX = "/ScaleWebService/"
 KEY_FILE = Path(__file__).resolve().parents[2] / "platform_credential.key"
+
+# 平台对无有效数据的测点会返回 "-"；这类行允许保留，但不得写为有效测温记录。
+NO_DATA_TIME_MARKERS = {"", "-", "--", "—", "无", "null", "none"}
 
 _AES_KEY = base64.b64decode("Q01EJjEzQjMy" + "RjAxOSY5QQ==")
 _RSA_PUBLIC_KEY = (
@@ -208,7 +213,20 @@ class PlatformGateway:
             page_num += 1
         if not rows:
             raise PlatformGatewayError(f"平台在 {search_date} 没有数据")
-        actual_times = {str(r.get("temp_data_time") or "") for r in rows}
-        if actual_times != {search_date}:
-            raise PlatformGatewayError("平台返回时间与所选时间不一致，已终止写入")
+
+        selected = requested_time.replace(microsecond=0)
+        for row in rows:
+            raw_time = str(row.get("temp_data_time") or "").strip()
+            if raw_time.lower() in NO_DATA_TIME_MARKERS:
+                continue
+            try:
+                actual = coerce_collect_time(raw_time)
+            except ValueError as exc:
+                raise PlatformGatewayError(
+                    f"平台返回时间格式无法识别：{raw_time}，已终止写入"
+                ) from exc
+            if actual != selected:
+                raise PlatformGatewayError(
+                    f"平台返回时间 {raw_time} 与所选时间 {search_date} 不一致，已终止写入"
+                )
         return rows

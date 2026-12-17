@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from sqlalchemy import or_, select
@@ -76,6 +76,7 @@ def import_file(
         unmapped_rows=0,
         error_rows=0,
         mode=mode,
+        origin="file",
         created_by=operator,
     )
     db.add(batch)
@@ -206,6 +207,21 @@ def delete_monitor_batch(db: Session, batch_id: int, operator: str) -> MonitorBa
     return batch
 
 
+def _calendar_bucket_start(value: datetime, bucket_minutes: int) -> datetime:
+    """按本地自然时间边界分桶，避免 Unix 纪元对齐导致日/周桶从 08:00 开始。"""
+    day_start = value.replace(hour=0, minute=0, second=0, microsecond=0)
+    if bucket_minutes < 1440:
+        minute_of_day = value.hour * 60 + value.minute
+        return day_start + timedelta(minutes=(minute_of_day // bucket_minutes) * bucket_minutes)
+    if bucket_minutes < 10080:
+        days_per_bucket = bucket_minutes // 1440
+        ordinal = value.toordinal()
+        return datetime.fromordinal((ordinal // days_per_bucket) * days_per_bucket)
+    if bucket_minutes == 10080:
+        return day_start - timedelta(days=value.weekday())
+    return day_start.replace(day=1)
+
+
 def trend_by_point(
     db: Session,
     point_no: str,
@@ -254,12 +270,10 @@ def trend_by_point(
     rows = db.scalars(q.order_by(MonitorReading.collect_time)).all()
 
     grouped: dict[datetime, list[Decimal]] = defaultdict(list)
-    bucket_seconds = bucket_minutes * 60
     for row in rows:
         if row.temp_value is None:
             continue
-        stamp = int(row.collect_time.timestamp()) // bucket_seconds * bucket_seconds
-        grouped[datetime.fromtimestamp(stamp)].append(row.temp_value)
+        grouped[_calendar_bucket_start(row.collect_time, bucket_minutes)].append(row.temp_value)
 
     points = []
     for bucket_time in sorted(grouped):
@@ -274,9 +288,23 @@ def trend_by_point(
                 "sample_count": len(values),
             }
         )
+    if start_date:
+        range_start = datetime.combine(start_date, time.min)
+    elif rows:
+        range_start = min(row.collect_time for row in rows)
+    else:
+        range_start = None
+    if end_date:
+        range_end = datetime.combine(end_date, time(23, 59, 59))
+    elif rows:
+        range_end = max(row.collect_time for row in rows)
+    else:
+        range_end = None
     return {
         "point_no": point_no,
         "bucket_minutes": bucket_minutes,
+        "range_start": range_start,
+        "range_end": range_end,
         "total_rows": len(rows),
         "points": points,
     }

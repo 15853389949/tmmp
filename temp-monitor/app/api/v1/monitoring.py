@@ -14,7 +14,14 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, get_current_user, require_admin, require_any_member
 from app.database import get_db
-from app.models import MonitorBatch, MonitorMapping, MonitorReading, Point, Reading
+from app.models import (
+    MonitorBatch,
+    MonitorMapping,
+    MonitorReading,
+    PlatformOnlineCapture,
+    Point,
+    Reading,
+)
 from app.schemas import (
     MonitorBatchOut,
     MonitorMapIn,
@@ -72,13 +79,29 @@ async def import_monitor_file(
     return batch
 
 
-@router.get("/batches", response_model=list[MonitorBatchOut], summary="导入批次列表")
-def list_batches(db: Session = Depends(get_db), _: CurrentUser = Depends(get_current_user)):
+@router.get("/batches", response_model=list[MonitorBatchOut], summary="监测批次列表")
+def list_batches(
+    origin: str | None = None,
+    db: Session = Depends(get_db),
+    _: CurrentUser = Depends(get_current_user),
+):
+    if origin is not None and origin not in ("file", "online"):
+        raise HTTPException(status_code=400, detail="origin 只能是 file 或 online")
+    active_online_batches = select(PlatformOnlineCapture.batch_id).where(
+        PlatformOnlineCapture.batch_id.is_not(None),
+        PlatformOnlineCapture.is_deleted.is_(False),
+    )
+    q = select(MonitorBatch).where(
+        MonitorBatch.is_deleted.is_(False),
+        or_(
+            MonitorBatch.origin != "online",
+            MonitorBatch.id.in_(active_online_batches),
+        ),
+    )
+    if origin is not None:
+        q = q.where(MonitorBatch.origin == origin)
     return db.scalars(
-        select(MonitorBatch)
-        .where(MonitorBatch.is_deleted.is_(False))
-        .order_by(MonitorBatch.created_at.desc(), MonitorBatch.id.desc())
-        .limit(50)
+        q.order_by(MonitorBatch.created_at.desc(), MonitorBatch.id.desc()).limit(50)
     ).all()
 
 

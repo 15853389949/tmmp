@@ -172,12 +172,15 @@ export interface MonitorTrendPoint {
 export interface MonitorTrendResult {
   point_no: string
   bucket_minutes: number
+  range_start: string | null
+  range_end: string | null
   total_rows: number
   points: MonitorTrendPoint[]
 }
 
 export const monitoringApi = {
-  batches: () => http.get('/monitoring/batches'),
+  batches: (origin?: 'file' | 'online') =>
+    http.get('/monitoring/batches', { params: origin ? { origin } : {} }),
   readings: (params?: {
     point_no?: string
     start_date?: string
@@ -227,6 +230,7 @@ export const platformCheckApi = {
     slot_times: string[]
     season?: string
     note?: string
+    allow_conflict?: boolean
   }) => http.post<PlatformCheckSheet>('/monitoring/platform/check-sheets', payload),
   credentials: () => http.get<PlatformCredential | null>('/monitoring/platform/credentials'),
   saveCredentials: (payload: { username: string; password: string }) =>
@@ -241,6 +245,7 @@ export const platformCheckApi = {
     capture_ids: number[]
     season?: string
     note?: string
+    allow_conflict?: boolean
   }) => http.post<PlatformCheckSheet>('/monitoring/platform/online/check-sheets', payload),
   checkSheets: () => http.get<PlatformCheckSheet[]>('/monitoring/platform/check-sheets'),
   checkSheet: (id: number) => http.get<PlatformCheckSheetDetail>(`/monitoring/platform/check-sheets/${id}`),

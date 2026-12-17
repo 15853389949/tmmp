@@ -46,6 +46,10 @@ class PlatformCheckError(ValueError):
     """平台检查业务错误。"""
 
 
+class PlatformCheckConflictError(PlatformCheckError):
+    """同一供能季、同一组时点已有不同证据的检查单。"""
+
+
 def resolve_season(db: Session, moments: list[datetime], requested: str | None = None) -> Season:
     """按已有月度考核配置解析季节；无法唯一判断时要求调用方指定。"""
     explicit = parse_season(requested)
@@ -66,6 +70,15 @@ def resolve_season(db: Session, moments: list[datetime], requested: str | None =
     if len(seasons) > 1:
         raise PlatformCheckError("数据跨越多个供能季，请在请求中明确指定 heating 或 cooling")
     raise PlatformCheckError("未找到对应月份的供能季配置，请在请求中明确指定 heating 或 cooling")
+
+
+def _ensure_file_batch(batch: MonitorBatch | None) -> MonitorBatch:
+    """导入检查只接受文件批次，在线读取记录须走在线生成入口。"""
+    if batch is None or batch.is_deleted:
+        raise PlatformCheckError("导入批次不存在")
+    if batch.origin != "file":
+        raise PlatformCheckError("在线读取批次不能用于导入检查，请通过在线读取入口生成检查单")
+    return batch
 
 
 def _spatial_points(db: Session) -> list[Point]:
@@ -98,9 +111,7 @@ def analyze_import_batch(
     season_requested: str | None = None,
 ) -> dict[str, Any]:
     """对导入批次做全量完整性/异常检查；不扩大判定分母，不写考核结算。"""
-    batch = db.get(MonitorBatch, batch_id)
-    if batch is None or batch.is_deleted:
-        raise PlatformCheckError("导入批次不存在")
+    batch = _ensure_file_batch(db.get(MonitorBatch, batch_id))
 
     grouped = _slot_rows(db, batch_id)
     moments = sorted(grouped)
@@ -208,9 +219,7 @@ def analyze_import_batch(
 
 def list_complete_slots(db: Session, batch_id: int) -> list[dict[str, Any]]:
     """列出可用于正式抽查的完整14点时间截面。"""
-    batch = db.get(MonitorBatch, batch_id)
-    if batch is None or batch.is_deleted:
-        raise PlatformCheckError("导入批次不存在")
+    batch = _ensure_file_batch(db.get(MonitorBatch, batch_id))
     expected_nos = {p.point_no for p in _spatial_points(db)}
     grouped = _slot_rows(db, batch_id)
     result = []
@@ -236,22 +245,22 @@ def _deduct_result(pass_rate: Decimal) -> tuple[Decimal, bool]:
     return match_deduct_rate(pass_rate), needs_rectification(pass_rate)
 
 
-def _find_existing_sheet_by_slots(
+def _find_sheet_by_check_key(
     db: Session,
-    source: str,
     slot_times: list[datetime],
-    source_batch_id: int | None = None,
+    season: str,
 ) -> PlatformCheckSheet | None:
-    """按来源与三个时点集合查找未删除检查单，保证重复生成幂等。"""
+    """跨来源按供能季+三个时点查找未删除检查单，避免重复结论。"""
     expected = {t.replace(microsecond=0) for t in slot_times}
-    stmt = select(PlatformCheckSheet).where(
-        PlatformCheckSheet.is_deleted.is_(False),
-        PlatformCheckSheet.source == source,
-        PlatformCheckSheet.slot_count == len(expected),
-    )
-    if source_batch_id is not None:
-        stmt = stmt.where(PlatformCheckSheet.source_batch_id == source_batch_id)
-    sheets = db.scalars(stmt.order_by(PlatformCheckSheet.id.desc())).all()
+    sheets = db.scalars(
+        select(PlatformCheckSheet)
+        .where(
+            PlatformCheckSheet.is_deleted.is_(False),
+            PlatformCheckSheet.season == season,
+            PlatformCheckSheet.slot_count == len(expected),
+        )
+        .order_by(PlatformCheckSheet.id.desc())
+    ).all()
     if not sheets:
         return None
     sheet_ids = [sheet.id for sheet in sheets]
@@ -268,6 +277,54 @@ def _find_existing_sheet_by_slots(
     for sheet_id, times in slots_by_sheet.items():
         if times == expected:
             return by_id[sheet_id]
+    return None
+
+
+def _evidence_fingerprint(
+    slot_times: list[datetime],
+    season: str,
+    by_slots: dict[datetime, dict[str, MonitorReading | None]],
+) -> str:
+    """用供能季、真实时点和14个空间测点温度生成证据指纹。"""
+    payload = {
+        "season": season,
+        "slots": [
+            {
+                "time": slot_time.replace(microsecond=0).isoformat(),
+                "temps": {
+                    point_no: (
+                        str(row.temp_value) if row is not None and row.temp_value is not None else None
+                    )
+                    for point_no, row in sorted(by_slots.get(slot_time, {}).items())
+                },
+            }
+            for slot_time in slot_times
+        ],
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _reuse_or_conflict(
+    db: Session,
+    existing: PlatformCheckSheet | None,
+    fingerprint: str,
+    allow_conflict: bool,
+) -> PlatformCheckSheet | None:
+    """同证据直接复用；证据冲突默认阻断，显式确认后允许另建版本。"""
+    if existing is None:
+        return None
+    if (
+        existing.evidence_fingerprint is None
+        or existing.evidence_fingerprint == fingerprint
+    ):
+        existing.reused = True
+        return existing
+    if not allow_conflict:
+        raise PlatformCheckConflictError(
+            f"证据冲突：同一供能季的三个时点已存在检查单 #{existing.id}，"
+            "但当前温度证据不一致。请核对数据来源；确需另建版本时请确认后继续。"
+        )
     return None
 
 
@@ -292,6 +349,16 @@ def delete_platform_check_sheet(db: Session, sheet_id: int, operator: str) -> Pl
             },
             synchronize_session=False,
         )
+    db.query(PlatformOnlineCapture).filter(
+        PlatformOnlineCapture.sheet_id == sheet_id,
+    ).update(
+        {
+            PlatformOnlineCapture.sheet_id: None,
+            PlatformOnlineCapture.updated_by: operator,
+            PlatformOnlineCapture.updated_at: deleted_at,
+        },
+        synchronize_session=False,
+    )
     log_action(
         db,
         operator=operator,
@@ -306,21 +373,85 @@ def delete_platform_check_sheet(db: Session, sheet_id: int, operator: str) -> Pl
     return sheet
 
 
+def _soft_delete_online_batch(
+    db: Session,
+    batch_id: int | None,
+    operator: str,
+    deleted_at: datetime,
+    exclude_capture_id: int | None = None,
+) -> bool:
+    """软删除在线读取批次及其明细，保留检查单快照。"""
+    if batch_id is None:
+        return False
+    batch = db.get(MonitorBatch, batch_id)
+    if batch is None or batch.is_deleted or batch.origin != "online":
+        return False
+    stmt = select(PlatformOnlineCapture.id).where(
+        PlatformOnlineCapture.batch_id == batch_id,
+        PlatformOnlineCapture.is_deleted.is_(False),
+    )
+    if exclude_capture_id is not None:
+        stmt = stmt.where(PlatformOnlineCapture.id != exclude_capture_id)
+    if db.scalar(stmt.limit(1)) is not None:
+        return False
+    batch.is_deleted = True
+    batch.updated_by = operator
+    batch.updated_at = deleted_at
+    db.query(MonitorReading).filter(
+        MonitorReading.batch_id == batch_id,
+        MonitorReading.is_deleted.is_(False),
+    ).update(
+        {
+            MonitorReading.is_deleted: True,
+            MonitorReading.updated_by: operator,
+            MonitorReading.updated_at: deleted_at,
+        },
+        synchronize_session=False,
+    )
+    return True
+
+
+def repair_deleted_online_capture_batches(db: Session, operator: str = "system") -> int:
+    """修复历史数据：删除捕获记录已删除但仍有效的在线读取批次。"""
+    active_batch_ids = select(PlatformOnlineCapture.batch_id).where(
+        PlatformOnlineCapture.batch_id.is_not(None),
+        PlatformOnlineCapture.is_deleted.is_(False),
+    )
+    stale_batches = db.scalars(
+        select(MonitorBatch).where(
+            MonitorBatch.origin == "online",
+            MonitorBatch.is_deleted.is_(False),
+            MonitorBatch.id.notin_(active_batch_ids),
+        )
+    ).all()
+    if not stale_batches:
+        return 0
+    deleted_at = datetime.now()
+    for batch in stale_batches:
+        _soft_delete_online_batch(db, batch.id, operator, deleted_at)
+    db.commit()
+    return len(stale_batches)
+
+
 def delete_online_capture(db: Session, capture_id: int, operator: str) -> PlatformOnlineCapture:
-    """仅逻辑删除在线读取记录，保留其已关联检查单。"""
+    """逻辑删除在线读取记录及其在线批次，保留已关联检查单快照。"""
     capture = db.get(PlatformOnlineCapture, capture_id)
     if capture is None or capture.is_deleted:
         raise PlatformCheckError("在线读取记录不存在")
+    deleted_at = datetime.now()
     capture.is_deleted = True
     capture.updated_by = operator
-    capture.updated_at = datetime.now()
+    capture.updated_at = deleted_at
+    batch_deleted = _soft_delete_online_batch(
+        db, capture.batch_id, operator, deleted_at, exclude_capture_id=capture.id
+    )
     log_action(
         db,
         operator=operator,
         object_type="platform_online_capture",
         object_id=capture_id,
         action="delete",
-        detail={"sheet_id": capture.sheet_id},
+        detail={"sheet_id": capture.sheet_id, "batch_deleted": batch_deleted},
         commit=False,
     )
     db.commit()
@@ -335,30 +466,43 @@ def create_sheet_from_import(
     operator: str,
     season_requested: str | None = None,
     note: str | None = None,
+    allow_conflict: bool = False,
 ) -> PlatformCheckSheet:
     """按导入文件的3个完整时间截面生成独立平台检查单。"""
+    batch = _ensure_file_batch(db.get(MonitorBatch, batch_id))
     normalized_times = sorted({t.replace(microsecond=0) for t in slot_times})
     if len(normalized_times) != 3:
         raise PlatformCheckError("每次平台检查必须选择3个不同的时间截面")
 
-    existing = _find_existing_sheet_by_slots(db, "import", normalized_times, batch_id)
-    if existing is not None:
-        existing.reused = True
-        return existing
-
-    available = {item["slot_time"].replace(microsecond=0) for item in list_complete_slots(db, batch_id)}
-    missing = [t for t in normalized_times if t not in available]
-    if missing:
-        raise PlatformCheckError("所选时点不存在或不足14个空间测点，不能用于正式抽查")
-
     season = resolve_season(db, normalized_times, season_requested)
     standard = standard_snapshot(season)
     expected_points = _spatial_points(db)
+    expected_nos = {p.point_no for p in expected_points}
     grouped = _slot_rows(db, batch_id)
+    by_slots: dict[datetime, dict[str, MonitorReading]] = {}
+    for slot_time in normalized_times:
+        by_point: dict[str, MonitorReading] = {}
+        for reading, point in grouped.get(slot_time, []):
+            if point is not None and point.point_no.startswith(SPATIAL_PREFIX):
+                by_point[point.point_no] = reading
+        if set(by_point) != expected_nos:
+            raise PlatformCheckError("所选时点不存在或不足14个空间测点，不能用于正式抽查")
+        by_slots[slot_time] = by_point
+
+    fingerprint = _evidence_fingerprint(normalized_times, season.value, by_slots)
+    existing = _find_sheet_by_check_key(db, normalized_times, season.value)
+    reused = _reuse_or_conflict(db, existing, fingerprint, allow_conflict)
+    if reused is not None:
+        return reused
 
     is_formal = season == Season.HEATING
     total_count = 48 if is_formal else 42
     qualified_count = 0
+    final_note = note
+    if not final_note and not is_formal:
+        final_note = "供冷季未补充G01/G02，仅为参考检查，不生成正式结论"
+    if existing is not None and allow_conflict:
+        final_note = f"{final_note}；证据冲突后显式新建（原检查单 #{existing.id}）" if final_note else f"证据冲突后显式新建（原检查单 #{existing.id}）"
 
     sheet = PlatformCheckSheet(
         source="import",
@@ -377,7 +521,8 @@ def create_sheet_from_import(
         is_formal=is_formal,
         status="final" if is_formal else "provisional",
         source_batch_id=batch_id,
-        note=note or ("供冷季未补充G01/G02，仅为参考检查，不生成正式结论" if not is_formal else None),
+        note=final_note,
+        evidence_fingerprint=fingerprint,
         rule_snapshot=standard,
         created_by=operator,
     )
@@ -388,7 +533,7 @@ def create_sheet_from_import(
         slot = PlatformCheckSlot(
             sheet_id=sheet.id,
             slot_time=slot_time,
-            source_file=db.get(MonitorBatch, batch_id).file_name,
+            source_file=batch.file_name,
             point_count=EXPECTED_SPATIAL_COUNT,
             is_complete=True,
             created_by=operator,
@@ -396,13 +541,9 @@ def create_sheet_from_import(
         db.add(slot)
         db.flush()
 
-        by_point: dict[str, tuple[MonitorReading, Point | None]] = {}
-        for reading, point in grouped[slot_time]:
-            if point is not None and point.point_no.startswith(SPATIAL_PREFIX):
-                by_point[point.point_no] = (reading, point)
-
+        by_point = by_slots[slot_time]
         for point in expected_points:
-            reading, _ = by_point[point.point_no]
+            reading = by_point[point.point_no]
             qualified = platform_judge_temp(reading.temp_value, season, slot_time)
             if qualified:
                 qualified_count += 1
@@ -543,21 +684,25 @@ def save_online_capture(
         unmapped_rows=0,
         error_rows=0,
         mode="overwrite",
+        origin="online",
         created_by=operator,
     )
     db.add(batch)
     db.flush()
 
     mapped = 0
+    skipped = 0
     for raw in rows:
         room_name = str(raw.get("room_name") or "").strip()
         point_no, _ = resolve(db, room_name)
         if not point_no or not point_no.startswith(SPATIAL_PREFIX) or point_no not in point_ids:
+            skipped += 1
             continue
         try:
             temp_value = coerce_temp(raw.get("room_temp"))
             collect_time = coerce_collect_time(raw.get("temp_data_time"))
         except ValueError:
+            skipped += 1
             continue
         existing = db.scalar(
             select(MonitorReading).where(
@@ -593,8 +738,8 @@ def save_online_capture(
         actual_time=requested_time,
         status="success",
         captcha_mode=captcha_mode,
-        message=f"读取 {mapped} 个空间测点",
-        raw_payload={"row_count": len(rows), "mapped_count": mapped},
+        message=f"读取 {mapped} 个空间测点，{skipped} 个测点无有效数据或未映射",
+        raw_payload={"row_count": len(rows), "mapped_count": mapped, "skipped_count": skipped},
         created_by=operator,
     )
     db.add(capture)
@@ -618,6 +763,7 @@ def create_sheet_from_captures(
     operator: str,
     season_requested: str | None = None,
     note: str | None = None,
+    allow_conflict: bool = False,
 ) -> PlatformCheckSheet:
     """由3次在线读取形成一份平台检查单，来源固定为 online。"""
     normalized_ids = list(dict.fromkeys(capture_ids))
@@ -626,25 +772,56 @@ def create_sheet_from_captures(
     captures = [db.get(PlatformOnlineCapture, i) for i in normalized_ids]
     if any(c is None or c.is_deleted or c.status != "success" for c in captures):
         raise PlatformCheckError("在线读取记录不存在或未成功完成")
-    batch_ids = [c.batch_id for c in captures]
-    if any(not b for b in batch_ids):
+    if any(not c.batch_id for c in captures):
         raise PlatformCheckError("在线读取记录缺少关联数据批次")
-    slot_times = sorted(c.requested_time.replace(microsecond=0) for c in captures)
 
-    # 已生成过同一组三时点时直接复用，避免因 capture 被标记占用而误报。
-    existing = _find_existing_sheet_by_slots(db, "online", slot_times)
-    if existing is not None:
-        existing.reused = True
-        return existing
-    if any(c.sheet_id for c in captures):
-        raise PlatformCheckError("所选在线读取记录已用于生成检查单")
+    # 必须按同一条记录的 requested_time 同时排序记录与其时点。
+    # 若仅对 slot_times 排序，而 captures 仍按提交顺序排列，会把不同批次配错时间，
+    # 导致完整数据被误报为“缺少测点 T01”。
+    ordered_pairs = sorted(
+        ((capture, capture.requested_time.replace(microsecond=0)) for capture in captures),
+        key=lambda item: item[1],
+    )
+    slot_times = [slot_time for _, slot_time in ordered_pairs]
+    if len(set(slot_times)) != 3:
+        raise PlatformCheckError("3次在线读取必须对应3个不同时点")
 
     season = resolve_season(db, slot_times, season_requested)
     standard = standard_snapshot(season)
     expected_points = _spatial_points(db)
+    expected_nos = {p.point_no for p in expected_points}
+    by_slots: dict[datetime, dict[str, MonitorReading]] = {}
+    for capture, slot_time in ordered_pairs:
+        grouped = _slot_rows(db, capture.batch_id)
+        by_point: dict[str, MonitorReading] = {}
+        for reading, point in grouped.get(slot_time, []):
+            if point is not None and point.point_no.startswith(SPATIAL_PREFIX):
+                by_point[point.point_no] = reading
+        missing = sorted(expected_nos - set(by_point))
+        if missing:
+            raise PlatformCheckError(f"在线读取时点 {slot_time} 缺少测点 {', '.join(missing)}")
+        by_slots[slot_time] = by_point
+
+    fingerprint = _evidence_fingerprint(slot_times, season.value, by_slots)
+    existing = _find_sheet_by_check_key(db, slot_times, season.value)
+    reused = _reuse_or_conflict(db, existing, fingerprint, allow_conflict)
+    if reused is not None:
+        for capture in captures:
+            capture.sheet_id = reused.id
+            capture.updated_by = operator
+        db.commit()
+        return reused
+    if any(c.sheet_id for c in captures):
+        raise PlatformCheckError("所选在线读取记录已用于生成检查单")
+
     is_formal = season == Season.HEATING
     total_count = 48 if is_formal else 42
     qualified_count = 0
+    final_note = note
+    if not final_note and not is_formal:
+        final_note = "供冷季未补充G01/G02，仅为参考检查，不生成正式结论"
+    if existing is not None and allow_conflict:
+        final_note = f"{final_note}；证据冲突后显式新建（原检查单 #{existing.id}）" if final_note else f"证据冲突后显式新建（原检查单 #{existing.id}）"
 
     sheet = PlatformCheckSheet(
         source="online",
@@ -662,20 +839,15 @@ def create_sheet_from_captures(
         needs_rectification=False,
         is_formal=is_formal,
         status="final" if is_formal else "provisional",
-        note=note or ("供冷季未补充G01/G02，仅为参考检查，不生成正式结论" if not is_formal else None),
+        note=final_note,
+        evidence_fingerprint=fingerprint,
         rule_snapshot=standard,
         created_by=operator,
     )
     db.add(sheet)
     db.flush()
 
-    # 必须按同一条记录的 requested_time 同时排序记录与其时点。
-    # 若仅对 slot_times 排序，而 captures 仍按提交顺序排列，会把不同批次配错时间，
-    # 导致完整数据被误报为“缺少测点 T01”。
-    for capture, slot_time in sorted(
-        ((capture, capture.requested_time.replace(microsecond=0)) for capture in captures),
-        key=lambda item: item[1],
-    ):
+    for capture, slot_time in ordered_pairs:
         batch = db.get(MonitorBatch, capture.batch_id)
         slot = PlatformCheckSlot(
             sheet_id=sheet.id,
@@ -687,16 +859,9 @@ def create_sheet_from_captures(
         )
         db.add(slot)
         db.flush()
-        grouped = _slot_rows(db, capture.batch_id)
-        by_point = {
-            point.point_no: (reading, point)
-            for reading, point in grouped.get(slot_time, [])
-            if point is not None and point.point_no.startswith(SPATIAL_PREFIX)
-        }
+        by_point = by_slots[slot_time]
         for point in expected_points:
-            if point.point_no not in by_point:
-                raise PlatformCheckError(f"在线读取时点 {slot_time} 缺少测点 {point.point_no}")
-            reading, _ = by_point[point.point_no]
+            reading = by_point[point.point_no]
             qualified = platform_judge_temp(reading.temp_value, season, slot_time)
             if qualified:
                 qualified_count += 1

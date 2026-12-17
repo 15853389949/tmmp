@@ -156,6 +156,7 @@ class MonitorBatchOut(BaseModel):
     unmapped_rows: int
     error_rows: int
     mode: str
+    origin: str = "file"
     created_by: str | None
     created_at: datetime
 
@@ -191,6 +192,8 @@ class MonitorTrendPointOut(BaseModel):
 class MonitorTrendOut(BaseModel):
     point_no: str
     bucket_minutes: int
+    range_start: datetime | None = None
+    range_end: datetime | None = None
     total_rows: int
     points: list[MonitorTrendPointOut]
 
@@ -287,6 +290,7 @@ class PlatformCheckSheetIn(BaseModel):
     slot_times: list[datetime] = Field(min_length=3, max_length=3, description="必须选择3个真实存在的完整时点")
     season: str | None = Field(default=None, description="无法从月度考核唯一判断时必填")
     note: str | None = Field(default=None, max_length=500)
+    allow_conflict: bool = Field(default=False, description="证据冲突时是否仍生成新检查单")
 
 
 class PlatformCredentialIn(BaseModel):
@@ -322,3 +326,4 @@ class PlatformOnlineCheckSheetIn(BaseModel):
     capture_ids: list[int] = Field(min_length=3, max_length=3, description="必须选择3次在线读取记录")
     season: str | None = Field(default=None, pattern="^(heating|cooling)$")
     note: str | None = Field(default=None, max_length=500)
+    allow_conflict: bool = Field(default=False, description="证据冲突时是否仍生成新检查单")

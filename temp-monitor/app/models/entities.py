@@ -243,6 +243,10 @@ class MonitorBatch(Base, CommonMixin):
     unmapped_rows: Mapped[int] = mapped_column(Integer, default=0)
     error_rows: Mapped[int] = mapped_column(Integer, default=0)
     mode: Mapped[str] = mapped_column(String(16), comment="skip 跳过 / overwrite 覆盖")
+    origin: Mapped[str] = mapped_column(
+        String(16), default="file", server_default="file", index=True,
+        comment="file 文件导入 / online 在线读取",
+    )
 
 
 class MonitorReading(Base, CommonMixin):

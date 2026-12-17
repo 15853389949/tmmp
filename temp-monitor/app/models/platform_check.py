@@ -47,6 +47,7 @@ class PlatformCheckSheet(Base, CommonMixin):
     status: Mapped[str] = mapped_column(String(16), default="final", comment="final / provisional")
     source_batch_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    evidence_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     rule_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 

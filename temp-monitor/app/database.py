@@ -55,6 +55,12 @@ def _ensure_columns() -> None:
         "biz_platform_online_capture": [
             ("batch_id", "INTEGER"),
         ],
+        "biz_platform_check_sheet": [
+            ("evidence_fingerprint", "VARCHAR(64)"),
+        ],
+        "biz_monitor_batch": [
+            ("origin", "VARCHAR(16) DEFAULT 'file'"),
+        ],
     }
     with engine.begin() as conn:
         for table, additions in additions_by_table.items():
@@ -64,6 +70,18 @@ def _ensure_columns() -> None:
             for name, coltype in additions:
                 if name not in existing:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {coltype}"))
+
+        # 存量监测批次补齐来源：文件导入为 file，历史在线读取批次按文件名回填。
+        if "biz_monitor_batch" in tables:
+            conn.execute(
+                text("UPDATE biz_monitor_batch SET origin = 'file' WHERE origin IS NULL")
+            )
+            conn.execute(
+                text(
+                    "UPDATE biz_monitor_batch SET origin = 'online' "
+                    "WHERE file_name LIKE '在线读取_%'"
+                )
+            )
 
         # 存量结算单补齐参数快照，不改动金额和状态。
         if "biz_service_settlement" in tables:
@@ -88,3 +106,6 @@ def init_db() -> None:
     _ensure_columns()
     with SessionLocal() as session:
         ensure_defaults(session)
+        from .services.platform_check_service import repair_deleted_online_capture_batches
+
+        repair_deleted_online_capture_batches(session, operator="system")

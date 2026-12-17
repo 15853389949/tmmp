@@ -22,6 +22,7 @@ from app.schemas import (
     PlatformSlotOut,
 )
 from app.services.platform_check_service import (
+    PlatformCheckConflictError,
     PlatformCheckError,
     analyze_import_batch,
     create_sheet_from_captures,
@@ -48,7 +49,8 @@ router = APIRouter()
 
 
 def _bad_request(exc: PlatformCheckError) -> HTTPException:
-    return HTTPException(status_code=400, detail=str(exc))
+    status_code = 409 if isinstance(exc, PlatformCheckConflictError) else 400
+    return HTTPException(status_code=status_code, detail=str(exc))
 
 
 @router.post("/import-check/{batch_id}", summary="导入批次全量检查")
@@ -95,6 +97,7 @@ def create_check_sheet(
             operator=current.username,
             season_requested=payload.season,
             note=payload.note,
+            allow_conflict=payload.allow_conflict,
         )
     except PlatformCheckError as exc:
         raise _bad_request(exc) from exc
@@ -242,6 +245,7 @@ def create_online_check_sheet(
             operator=current.username,
             season_requested=payload.season,
             note=payload.note,
+            allow_conflict=payload.allow_conflict,
         )
     except PlatformCheckError as exc:
         raise _bad_request(exc) from exc

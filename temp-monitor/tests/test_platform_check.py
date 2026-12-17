@@ -19,15 +19,20 @@ from app.models import (
     PlatformCheckSlot,
     PlatformCredential,
     PlatformOnlineCapture,
+    Point,
     ServiceSettlement,
 )
 from app.services import bootstrap
 from app.services.monitor_importer import parse_rows
 from app.services.platform_check_service import (
+    PlatformCheckConflictError,
     analyze_import_batch,
+    create_sheet_from_captures,
     create_sheet_from_import,
     list_complete_slots,
+    repair_deleted_online_capture_batches,
 )
+from app.services.platform_gateway import PlatformGateway, PlatformGatewayError
 
 
 @pytest.fixture
@@ -115,6 +120,91 @@ def test_parse_new_platform_sample_headers():
     assert rows[0]["collect_time"] == "2026-12-07 09:00:00"
 
 
+def test_gateway_accepts_no_data_time_marker_but_rejects_wrong_time():
+    class FakeResponse:
+        status_code = 200
+
+        def __init__(self, payload):
+            self.payload = payload
+
+        def json(self):
+            return self.payload
+
+    class FakeClient:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def post(self, *_args, **_kwargs):
+            return FakeResponse({"code": 200, "total": len(self.rows), "rows": self.rows})
+
+        def close(self):
+            return None
+
+    rows = [
+        {"temp_data_time": "2026-12-16 12:00:00", "room_name": f"room-{i}"}
+        for i in range(10)
+    ] + [{"temp_data_time": "-", "room_name": f"empty-{i}"} for i in range(4)]
+    gateway = PlatformGateway()
+    gateway.user_id = 1
+    gateway.company_id = 1
+    gateway.token = "test"
+    gateway.client = FakeClient(rows)
+    assert len(gateway.fetch_time_slice(datetime(2026, 12, 16, 12))) == 14
+
+    rows[0]["temp_data_time"] = "2026-12-16 12:30:00"
+    with pytest.raises(PlatformGatewayError, match="12:30:00"):
+        gateway.fetch_time_slice(datetime(2026, 12, 16, 12))
+
+
+def test_online_capture_with_no_data_rows(client, seeded_points, monkeypatch):
+    h = _token(client)
+    db = client.app.dependency_overrides[get_db]()
+    bootstrap.ensure_monitor_mappings(db)
+    saved = client.post(
+        "/api/v1/monitoring/platform/credentials",
+        json={"username": "platform_user", "password": "dummy-secret"},
+        headers=h,
+    )
+    assert saved.status_code == 200
+
+    keys = [
+        "B1-E", "B1-W", "1F-E", "1F-W", "2F-E", "2F-W", "3F-E",
+        "3F-W", "4F-E", "4F-W", "5F-E", "5F-W", "6F-E", "6F-W",
+    ]
+
+    class FakeGateway:
+        captcha_mode = "auto"
+
+        def login(self, *_args, **_kwargs):
+            return None
+
+        def resolve_company(self):
+            return None
+
+        def fetch_time_slice(self, requested_time):
+            return [
+                {
+                    "room_name": key,
+                    "room_temp": "20.00",
+                    "temp_data_time": requested_time.strftime("%Y-%m-%d %H:%M:%S") if i < 10 else "-",
+                    "is_supply_name": "供暖",
+                }
+                for i, key in enumerate(keys)
+            ]
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr("app.api.v1.platform_check.PlatformGateway", FakeGateway)
+    result = client.post(
+        "/api/v1/monitoring/platform/online/capture",
+        json={"requested_time": "2026-12-16T12:00:00", "season": "heating"},
+        headers=h,
+    )
+    assert result.status_code == 200, result.text
+    assert "读取 10 个空间测点，4 个测点无有效数据或未映射" in result.json()["message"]
+
+
 def test_analyze_and_create_sheet(test_db, seeded_points):
     batch = _seed_batch(test_db, seeded_points, incomplete_slot=True)
     report = analyze_import_batch(test_db, batch.id, operator="admin")
@@ -162,6 +252,114 @@ def test_api_platform_check_endpoints(client, seeded_points):
     assert len(detail.json()["slots"]) == 3
     assert sum(len(s["points"]) for s in detail.json()["slots"]) == 48
     assert any(p["evidence_source"] == "default_qualified" for s in detail.json()["slots"] for p in s["points"])
+
+
+def test_online_batch_is_excluded_from_import_check(client, seeded_points):
+    h = _token(client)
+    db = client.app.dependency_overrides[get_db]()
+    file_batch = _seed_batch(db, seeded_points)
+    online_batch = MonitorBatch(
+        file_name="在线读取_20261207090000",
+        file_hash="online-origin-batch",
+        total_rows=14,
+        mapped_rows=14,
+        unmapped_rows=0,
+        error_rows=0,
+        mode="overwrite",
+        origin="online",
+        created_by="test",
+    )
+    db.add(online_batch)
+    db.commit()
+
+    assert client.get("/api/v1/monitoring/batches", params={"origin": "file"}, headers=h).json()[0]["id"] == file_batch.id
+    assert all(
+        item["id"] != online_batch.id
+        for item in client.get("/api/v1/monitoring/batches", params={"origin": "file"}, headers=h).json()
+    )
+    check = client.post(
+        f"/api/v1/monitoring/platform/import-check/{online_batch.id}",
+        json={"season": "heating"},
+        headers=h,
+    )
+    assert check.status_code == 400
+    assert "在线读取批次" in check.text
+    assert client.get(f"/api/v1/monitoring/platform/slots/{online_batch.id}", headers=h).status_code == 400
+    created = client.post(
+        "/api/v1/monitoring/platform/check-sheets",
+        json={
+            "source_batch_id": online_batch.id,
+            "slot_times": ["2026-12-07T09:00:00", "2026-12-07T12:00:00", "2026-12-07T20:00:00"],
+            "season": "heating",
+        },
+        headers=h,
+    )
+    assert created.status_code == 400
+
+
+def test_cross_source_dedup_and_conflict(test_db, seeded_points):
+    batch = _seed_batch(test_db, seeded_points)
+    times = [item["slot_time"] for item in list_complete_slots(test_db, batch.id)]
+    import_sheet = create_sheet_from_import(test_db, batch.id, times, operator="admin")
+    assert import_sheet.evidence_fingerprint
+
+    def bind_online_captures() -> list[int]:
+        capture_ids: list[int] = []
+        for index, slot in enumerate(times):
+            online_batch = MonitorBatch(
+                file_name=f"在线读取_{slot:%Y%m%d%H%M%S}_{index}",
+                file_hash=f"online-dedup-{index}-{slot:%H%M}",
+                total_rows=14,
+                mapped_rows=14,
+                unmapped_rows=0,
+                error_rows=0,
+                mode="overwrite",
+                origin="online",
+                created_by="test",
+            )
+            test_db.add(online_batch)
+            test_db.flush()
+            for reading in test_db.query(MonitorReading).filter(
+                MonitorReading.collect_time == slot
+            ).all():
+                reading.batch_id = online_batch.id
+            capture = PlatformOnlineCapture(
+                batch_id=online_batch.id,
+                requested_time=slot,
+                actual_time=slot,
+                status="success",
+                captcha_mode="auto",
+                created_by="test",
+            )
+            test_db.add(capture)
+            test_db.flush()
+            capture_ids.append(capture.id)
+        test_db.commit()
+        return capture_ids
+
+    reused_ids = bind_online_captures()
+    reused = create_sheet_from_captures(test_db, reused_ids, operator="admin")
+    assert reused.id == import_sheet.id
+    assert reused.reused is True
+    assert test_db.query(PlatformCheckSheet).count() == 1
+    assert all(
+        test_db.get(PlatformOnlineCapture, capture_id).sheet_id == import_sheet.id
+        for capture_id in reused_ids
+    )
+
+    changed = test_db.query(MonitorReading).filter(
+        MonitorReading.collect_time == times[0]
+    ).first()
+    changed.temp_value = Decimal("19.00")
+    test_db.commit()
+    conflict_ids = bind_online_captures()
+    with pytest.raises(PlatformCheckConflictError, match="证据冲突"):
+        create_sheet_from_captures(test_db, conflict_ids, operator="admin")
+    new_sheet = create_sheet_from_captures(
+        test_db, conflict_ids, operator="admin", allow_conflict=True
+    )
+    assert new_sheet.id != import_sheet.id
+    assert test_db.query(PlatformCheckSheet).count() == 2
 
 
 def test_credential_encrypted_and_online_capture_flow(client, seeded_points, monkeypatch):
@@ -242,6 +440,92 @@ def test_credential_encrypted_and_online_capture_flow(client, seeded_points, mon
     assert duplicate.json()["id"] == sheet.json()["id"]
     assert duplicate.json()["reused"] is True
     assert db.query(PlatformCheckSheet).count() == 1
+
+
+def test_delete_online_capture_removes_orphan_batch(client, seeded_points):
+    h = _token(client)
+    db = client.app.dependency_overrides[get_db]()
+    point = db.query(Point).filter(Point.point_no == "T01").first()
+    batch = MonitorBatch(
+        file_name="在线读取_20261216120000",
+        file_hash="online-delete-cascade",
+        total_rows=1,
+        mapped_rows=1,
+        unmapped_rows=0,
+        error_rows=0,
+        mode="overwrite",
+        origin="online",
+        created_by="test",
+    )
+    db.add(batch)
+    db.flush()
+    reading = MonitorReading(
+        batch_id=batch.id,
+        point_id=point.id,
+        room_name="room-T01",
+        temp_value=Decimal("20.00"),
+        collect_time=datetime(2026, 12, 16, 12),
+        source_file=batch.file_name,
+        is_mapped=True,
+        created_by="test",
+    )
+    db.add(reading)
+    capture = PlatformOnlineCapture(
+        batch_id=batch.id,
+        requested_time=datetime(2026, 12, 16, 12),
+        status="success",
+        captcha_mode="auto",
+        created_by="test",
+    )
+    db.add(capture)
+    db.commit()
+
+    assert client.delete(f"/api/v1/monitoring/platform/online/captures/{capture.id}", headers=h).status_code == 204
+    db.refresh(batch)
+    db.refresh(reading)
+    db.refresh(capture)
+    assert capture.is_deleted is True
+    assert batch.is_deleted is True
+    assert reading.is_deleted is True
+    assert all(
+        item["id"] != batch.id
+        for item in client.get("/api/v1/monitoring/batches", headers=h).json()
+    )
+
+
+def test_repair_stale_online_batches(test_db, seeded_points):
+    point = test_db.query(Point).filter(Point.point_no == "T01").first()
+    batch = MonitorBatch(
+        file_name="在线读取_20261216123000",
+        file_hash="online-repair-cascade",
+        total_rows=1,
+        mapped_rows=1,
+        unmapped_rows=0,
+        error_rows=0,
+        mode="overwrite",
+        origin="online",
+        created_by="test",
+    )
+    test_db.add(batch)
+    test_db.flush()
+    test_db.add(
+        MonitorReading(
+            batch_id=batch.id,
+            point_id=point.id,
+            room_name="room-T01",
+            temp_value=Decimal("20.00"),
+            collect_time=datetime(2026, 12, 16, 12, 30),
+            source_file=batch.file_name,
+            is_mapped=True,
+            created_by="test",
+        )
+    )
+    test_db.commit()
+
+    assert repair_deleted_online_capture_batches(test_db) == 1
+    test_db.refresh(batch)
+    assert batch.is_deleted is True
+    assert test_db.query(MonitorReading).filter(MonitorReading.is_deleted.is_(False)).count() == 0
 
 
 def test_platform_check_does_not_touch_assessment_or_settlement(test_db, seeded_points):

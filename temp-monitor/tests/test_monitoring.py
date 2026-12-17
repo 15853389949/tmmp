@@ -261,6 +261,64 @@ def test_api_reject_duplicate_and_bad_mode(client, seeded_points):
     assert r.status_code == 400
 
 
+def test_trend_uses_calendar_buckets_and_query_range(client, seeded_points):
+    h = _token(client)
+    db = client.app.dependency_overrides[get_db]()
+    point = db.query(Point).filter(Point.point_no == "T01").first()
+    batch = MonitorBatch(
+        file_name="趋势分桶.xls",
+        file_hash="calendar-bucket-test",
+        total_rows=3,
+        mapped_rows=3,
+        unmapped_rows=0,
+        error_rows=0,
+        mode="skip",
+        origin="file",
+        created_by="test",
+    )
+    db.add(batch)
+    db.flush()
+    for moment in (
+        datetime(2026, 12, 7, 23, 30),
+        datetime(2026, 12, 8, 0, 30),
+        datetime(2026, 12, 14, 8, 0),
+    ):
+        db.add(
+            MonitorReading(
+                batch_id=batch.id,
+                point_id=point.id,
+                room_name="趋势房间",
+                temp_value=Decimal("20.00"),
+                collect_time=moment,
+                source_file=batch.file_name,
+                is_mapped=True,
+                created_by="test",
+            )
+        )
+    db.commit()
+
+    res = client.get(
+        "/api/v1/monitoring/readings/trend",
+        params={
+            "point_no": "T01",
+            "batch_id": batch.id,
+            "bucket_minutes": 1440,
+            "start_date": "2026-12-07",
+            "end_date": "2026-12-14",
+        },
+        headers=h,
+    )
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["range_start"] == "2026-12-07T00:00:00"
+    assert data["range_end"] == "2026-12-14T23:59:59"
+    assert [item["bucket_time"] for item in data["points"]] == [
+        "2026-12-07T00:00:00",
+        "2026-12-08T00:00:00",
+        "2026-12-14T00:00:00",
+    ]
+
+
 def test_api_readings_pagination_filters_and_batch_delete(client, seeded_points):
     h = _token(client)
     db = client.app.dependency_overrides[get_db]()
